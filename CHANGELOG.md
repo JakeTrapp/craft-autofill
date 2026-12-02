@@ -1,10 +1,10 @@
 # Release Notes for Autofill
 
-## Unreleased
+## 2.4.0 - 2026-12-02
 
 ### Added
 
-- Image file inputs can send a named Craft image transform instead of the original file, in the workflow editor and through the MCP tools (`assets.transform`). Autofill reuses transforms Craft has already generated, creates missing ones during the run, sends the transform’s own file type and extension, and applies the 10 MiB per-file and 20 MiB combined limits to the transformed file. Files the transform can’t apply to, such as PDFs and text files, are sent unchanged; SVG and GIF images follow Craft’s `transformSvgs` and `transformGifs` settings. If the chosen transform has been deleted or can’t be generated, the run fails with an error naming the asset and transform. Rows asking for different versions of the same image each send theirs. Existing workflows keep sending original files.
+- Adds an Image version option to workflow inputs and MCP tools, allowing named Craft image transforms to be sent to AI. Existing workflows continue sending original files.
 
 ## 2.3.0 - 2026-11-20
 
