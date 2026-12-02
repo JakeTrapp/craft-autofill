@@ -308,6 +308,12 @@ class WorkflowService extends Component
                     if (filter_var($max, FILTER_VALIDATE_INT) === false || $max < 1 || $max > 20) {
                         $workflow->addError($attribute, 'File input count must be between 1 and 20.');
                     }
+                    $transform = $row['assets']['transform'] ?? null;
+                    if ($transform !== null && !is_string($transform)) {
+                        $workflow->addError($attribute, 'The image transform must be a transform handle.');
+                    } elseif (is_string($transform) && trim($transform) !== '' && Craft::$app->getImageTransforms()->getTransformByHandle(trim($transform)) === null) {
+                        $workflow->addError($attribute, sprintf('Row %d uses the image transform "%s", which doesn’t exist. Choose another transform or "Original file".', $index + 1, trim($transform)));
+                    }
                 }
             }
         }

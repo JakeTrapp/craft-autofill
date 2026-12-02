@@ -10,7 +10,7 @@ You decide what each workflow reads, which fields it can fill, and what needs re
 
 A workflow is a reusable set of instructions for a specific entry type or asset volume. Choose the fields Autofill should fill, add instructions for each one, and give the model context from existing content. Shared instructions keep guidance consistent, while optional per-run instructions let editors add details for the task at hand.
 
-Choose which fields and asset details to send as context. Autofill can also use supported image and document files from existing Craft assets when the model supports them. Context fields are read-only. To suggest alt text or a caption for an asset, create a workflow for that asset volume.
+Choose which fields and asset details to send as context. Autofill can also use supported image and document files from existing Craft assets when the model supports them. An image input can send one of your named image transforms instead of the original file, such as a smaller WebP, so large photos fit the size limits and cost less to send. Context fields are read-only. To suggest alt text or a caption for an asset, create a workflow for that asset volume.
 
 [Learn about workflows and launchers](https://www.jtdevelop.com/development/plugins/autofill#autofill-fields) · [See asset inputs and outputs](https://www.jtdevelop.com/development/plugins/autofill#asset-inputs) · [View supported fields](https://www.jtdevelop.com/development/plugins/autofill#supported-fields)
 

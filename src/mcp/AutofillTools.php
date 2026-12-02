@@ -54,7 +54,7 @@ class AutofillTools
             'field' => ['type' => 'string', 'description' => 'Field handle the AI reads but never changes, or "file" for an asset’s own file.'],
             'instructions' => ['type' => 'string', 'description' => 'Optional note on how to use this field.'],
             'enabled' => ['type' => 'boolean'],
-            'options' => ['type' => 'object', 'description' => 'For Assets fields and files: {"assets": {"includeFile": true, "maxFiles": 3, "metadata": ["title", "alt"]}}.', 'additionalProperties' => true],
+            'options' => ['type' => 'object', 'description' => 'For Assets fields and files: {"assets": {"includeFile": true, "maxFiles": 3, "metadata": ["title", "alt"], "transform": null}}. transform is an image transform handle from autofill_fields_list imageTransforms; null sends the original file.', 'additionalProperties' => true],
         ],
         'required' => ['field'],
         'additionalProperties' => true,

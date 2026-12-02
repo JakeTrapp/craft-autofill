@@ -159,9 +159,10 @@ class AgentApi extends Component
         return [
             'target' => $this->describeTarget($probe),
             'fields' => $fields,
+            'imageTransforms' => array_values(array_map(static fn($transform): array => ['handle' => (string)$transform->handle, 'name' => (string)($transform->name ?: $transform->handle)], array_filter(Craft::$app->getImageTransforms()->getAllTransforms(), static fn($transform): bool => (bool)$transform->handle))),
             'optionGroups' => [
                 'related' => 'For relation fields (entries, categories, tags): mode "topN" sends the topN best-matching candidates to the AI, "all" sends every candidate; forceUseCurrentValues keeps already selected items first.',
-                'assets' => 'For Assets fields used as context: includeFile sends the file itself (images) to the AI, maxFiles (1–20) limits how many, metadata lists which attributes to include (title, filename, alt, size, dateCreated, or a custom field handle).',
+                'assets' => 'For Assets fields used as context: includeFile sends the file itself (images) to the AI, maxFiles (1–20) limits how many, metadata lists which attributes to include (title, filename, alt, size, dateCreated, or a custom field handle). transform is the handle of a named image transform from imageTransforms to send instead of the original image (null or omitted sends the original); files the transform can’t apply to, such as PDFs and text files, are sent unchanged (SVGs and GIFs follow Craft’s transformSvgs and transformGifs settings).',
                 'link' => 'For Link fields: per link type (entry, category, asset), mode is "topN", "mostRecent", "all" or "none", with count.',
                 'seomatic' => 'For SEOmatic fields: includeSeoTitle, includeSiteNamePosition, includeSeoDescription and includeSeoKeywords choose which parts the AI suggests.',
             ],
@@ -598,11 +599,16 @@ class AgentApi extends Component
      */
     private function cleanAssets(array $assets): array
     {
+        $transform = $assets['transform'] ?? null;
+        if ($transform !== null && !is_string($transform)) {
+            throw new RuntimeException('assets.transform must be an image transform handle, or null for the original file.');
+        }
+        $transform = trim((string)$transform);
         return [
             'metadata' => array_values(array_filter(array_map('strval', (array)($assets['metadata'] ?? [])))),
             'includeFile' => (bool)($assets['includeFile'] ?? false),
             'maxFiles' => max(1, min(20, (int)($assets['maxFiles'] ?? 1))),
-        ];
+        ] + ($transform !== '' ? ['transform' => $transform] : []);
     }
 
     /**

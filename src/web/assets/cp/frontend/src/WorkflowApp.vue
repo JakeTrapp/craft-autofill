@@ -61,6 +61,16 @@ const lockedOutputs = computed(() => workflow.canConfigureAutomatic === false ? 
 const fields = ref<FieldOption[]>([]);
 const fieldsLoaded = ref(false);
 const metadataFields = ref<Array<{ key: string; label: string }>>(opts.metadataFields || []);
+const imageTransforms: Array<{ handle: string; name: string }> = Array.isArray(opts.imageTransforms) ? opts.imageTransforms : [];
+// Keeps a saved transform that no longer exists visible, so saving reports it instead of hiding it behind "Original file".
+function transformChoices(assets: any) {
+  const current = typeof assets.transform === 'string' ? assets.transform : '';
+  return current && !imageTransforms.some(transform => transform.handle === current) ? [...imageTransforms, { handle: current, name: `${current} (missing)` }] : imageTransforms;
+}
+function setTransform(assets: any, value: string) {
+  if (value) assets.transform = value;
+  else delete assets.transform;
+}
 const busy = ref(false);
 const status = ref('');
 const errors = ref<Record<string, string[]>>({});
@@ -316,6 +326,7 @@ function updateValue(target: any, key: string, event: Event, numeric = false) {
                 <Checkbox class="af-toggle" :checked="row.assets.includeFile" @update:checked="row.assets.includeFile = $event">Include file content</Checkbox>
                 <div><Input class="af-control" label="Maximum assets" type="number" min="1" max="20" :value="row.assets.maxFiles" @input="updateValue(row.assets, 'maxFiles', $event, true)"></Input></div>
               </div>
+              <div v-if="row.assets.includeFile" style="margin-top:10px"><label class="af-label" :for="`af-context-transform-${index}`">Image version</label><div class="select fullwidth"><select :id="`af-context-transform-${index}`" :value="row.assets.transform || ''" @change="setTransform(row.assets, ($event.target as HTMLSelectElement).value)"><option value="">Original file</option><option v-for="transform in transformChoices(row.assets)" :key="transform.handle" :value="transform.handle">{{ transform.name }}</option></select></div><p class="af-muted">Sends this named image transform instead of the original image, within the same size limits. Files the transform can’t apply to, such as PDFs and text files, are sent unchanged; SVG and GIF images follow Craft’s transformSvgs and transformGifs settings. Transforms that haven’t been generated yet are created during the run.</p></div>
               <div class="af-toggle-list" style="margin-top:10px">
                 <span class="af-label">Metadata</span>
                 <Checkbox v-for="metadata in metadataFields" :key="metadata.key" class="af-toggle" :checked="row.assets.metadata.includes(metadata.key)" @update:checked="(checked: boolean) => row.assets.metadata = checked ? [...new Set([...row.assets.metadata, metadata.key])] : row.assets.metadata.filter((item: string) => item !== metadata.key)">{{ metadata.label }}</Checkbox>
@@ -373,6 +384,7 @@ function updateValue(target: any, key: string, event: Event, numeric = false) {
                   <Checkbox class="af-toggle" :checked="row.assets.includeFile" @update:checked="row.assets.includeFile = $event">Include file content</Checkbox>
                   <div><Input class="af-control" label="Maximum assets" type="number" min="1" max="20" :value="row.assets.maxFiles" @input="updateValue(row.assets, 'maxFiles', $event, true)"></Input></div>
                 </div>
+                <div v-if="row.assets.includeFile" style="margin-top:10px"><label class="af-label" :for="`af-output-transform-${index}`">Image version</label><div class="select fullwidth"><select :id="`af-output-transform-${index}`" :value="row.assets.transform || ''" @change="setTransform(row.assets, ($event.target as HTMLSelectElement).value)"><option value="">Original file</option><option v-for="transform in transformChoices(row.assets)" :key="transform.handle" :value="transform.handle">{{ transform.name }}</option></select></div><p class="af-muted">Sends this named image transform instead of the original image, within the same size limits. Files the transform can’t apply to, such as PDFs and text files, are sent unchanged; SVG and GIF images follow Craft’s transformSvgs and transformGifs settings. Transforms that haven’t been generated yet are created during the run.</p></div>
                 <div class="af-toggle-list" style="margin-top:10px">
                   <span class="af-label">Metadata</span>
                   <Checkbox v-for="metadata in metadataFields" :key="metadata.key" class="af-toggle" :checked="row.assets.metadata.includes(metadata.key)" @update:checked="(checked: boolean) => row.assets.metadata = checked ? [...new Set([...row.assets.metadata, metadata.key])] : row.assets.metadata.filter((item: string) => item !== metadata.key)">{{ metadata.label }}</Checkbox>

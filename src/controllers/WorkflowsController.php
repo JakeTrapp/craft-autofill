@@ -70,6 +70,7 @@ class WorkflowsController extends Controller
             'entryTypes' => $this->entryTypeOptions(),
             'volumes' => $this->volumeOptions(),
             'modelConfigs' => $this->modelConfigOptions(),
+            'imageTransforms' => $this->imageTransformOptions(),
             'isAdmin' => (bool)$actor->admin,
         ]);
     }
@@ -284,6 +285,18 @@ class WorkflowsController extends Controller
     private function volumeOptions(): array
     {
         return array_map(static fn(Volume $volume): array => ['uid' => (string)$volume->uid, 'name' => (string)$volume->name], array_filter(Craft::$app->getVolumes()->getAllVolumes(), fn(Volume $volume): bool => AutofillPlugin::getInstance()->getWorkflowAccess()->canConfigureScope(new Workflow(['scope' => 'asset', 'volumeUid' => (string)$volume->uid]), Craft::$app->getUser()->getIdentity())));
+    }
+
+    /** @return array<int, array{handle:string,name:string}> */
+    private function imageTransformOptions(): array
+    {
+        $options = [];
+        foreach (Craft::$app->getImageTransforms()->getAllTransforms() as $transform) {
+            if ($transform->handle) {
+                $options[] = ['handle' => (string)$transform->handle, 'name' => (string)($transform->name ?: $transform->handle)];
+            }
+        }
+        return $options;
     }
 
     /** @return array<int, array{key:string,label:string}> */
