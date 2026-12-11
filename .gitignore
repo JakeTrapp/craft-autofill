@@ -34,3 +34,6 @@ outline.txt
 
 # Local demo/testing site
 /mountain-bike-demo/
+
+# Agent review notes, logs and screenshots stay local
+/docs/

@@ -21,6 +21,7 @@ outline.txt export-ignore
 .DS_Store export-ignore
 src/web/assets/cp/frontend/ export-ignore
 testbench/ export-ignore
+docs/ export-ignore
 .ddev/ export-ignore
 CRAFT-5-PLANNING.md export-ignore
 CRAFT-6-PLANNING.md export-ignore
