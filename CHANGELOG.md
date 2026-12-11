@@ -1,6 +1,14 @@
 # Release Notes for Autofill
 
-## Unreleased
+## 2.5.0 - 2026-12-11
+
+> [!IMPORTANT]
+> This update adds a database migration. Users or groups that already have Run or Review ticked but not “Access Autofill” can now use Autofill on entries and assets, and users with “Run workflows” can review their own results even without “Review and apply results”. Before, those permissions did nothing on their own. Review your user groups if that isn’t what you want.
+
+### Added
+
+- Added the `runEditorRunsImmediately` config setting (default `true`). Set it to `false` in `config/autofill.php` to process editor runs only through the queue.
+- Added the `queuePriority` config setting to change the queue priority of editor runs. Defaults to 5; `null` uses Craft’s default.
 
 ### Changed
 
@@ -14,15 +22,6 @@
 - Reviewers without “Access Autofill” get the “Autofill results are ready to review” notice on other control panel pages, with a link that opens the review on the entry or asset.
 - The permission screen now groups Autofill’s permissions into “On entries and assets” and “Section”, with clearer labels. Permission handles are unchanged, so saved user and group permissions keep working.
 - The Autofill section (inbox, workflows, bulk, automations, previews, logs) and all MCP tools still require “Access Autofill”.
-
-### Added
-
-- Added the `runEditorRunsImmediately` config setting (default `true`). Set it to `false` in `config/autofill.php` to process editor runs only through the queue.
-- Added the `queuePriority` config setting to change the queue priority of editor runs. Defaults to 5; `null` uses Craft’s default.
-
-### Upgrade note
-
-- Users or groups that already have Run or Review ticked but not “Access Autofill” can now use Autofill on entries and assets, and users with “Run workflows” can review their own results even without “Review and apply results”. Before, those permissions did nothing on their own. Review your user groups if that isn’t what you want.
 
 ## 2.4.0 - 2026-12-02
 
