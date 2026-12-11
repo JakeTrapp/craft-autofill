@@ -11,6 +11,13 @@ use jtdev\craftautofill\models\ai\AiModelConfig;
  */
 class Settings extends Model
 {
+    /** Ahead of Blitz's refresh cache jobs (10) and Craft's default job priority (1024). */
+    public const DEFAULT_QUEUE_PRIORITY = 5;
+    /** Craft's database queue stores priority 0 as its default (1024), so 1 is the most urgent value. */
+    public const MIN_QUEUE_PRIORITY = 1;
+    /** Craft's default job priority. A higher number would put editor runs behind ordinary queue work. */
+    public const MAX_QUEUE_PRIORITY = 1024;
+
     public bool $testMode = false;
 
     /**
@@ -32,6 +39,20 @@ class Settings extends Model
     public ?int $maxOutputTokens = null;
 
     /**
+     * Queue priority for runs an editor starts or regenerates from an entry or asset. Lower numbers run sooner;
+     * Craft's default is 1024 and Blitz refreshes its cache at 10. Null uses Craft's default.
+     * Set in config/autofill.php; there's no control panel setting.
+     */
+    public ?int $queuePriority = self::DEFAULT_QUEUE_PRIORITY;
+
+    /**
+     * Whether a single run started or regenerated from an entry or asset editor is processed in the editor's own
+     * web request right away, with its queued job kept as the fallback. Set in config/autofill.php; there's no
+     * control panel setting. Bulk and automation runs always use the queue.
+     */
+    public bool $runEditorRunsImmediately = true;
+
+    /**
      * @var array<int, array<string, mixed>>
      */
     public array $modelConfigs = [];
@@ -45,8 +66,9 @@ class Settings extends Model
     public function rules(): array
     {
         return [
-            [['testMode', 'allowAgentAutomaticOutputs'], 'boolean'],
+            [['testMode', 'allowAgentAutomaticOutputs', 'runEditorRunsImmediately'], 'boolean'],
             ['requestTimeout', 'integer', 'min' => AiModelConfig::MIN_TIMEOUT, 'max' => AiModelConfig::MAX_TIMEOUT],
+            ['queuePriority', 'integer', 'min' => self::MIN_QUEUE_PRIORITY, 'max' => self::MAX_QUEUE_PRIORITY],
             ['maxOutputTokens', 'integer', 'min' => AiModelConfig::MIN_OUTPUT_TOKENS, 'max' => AiModelConfig::MAX_OUTPUT_TOKENS],
             ['modelConfigs', 'validateModelConfigs'],
         ];
@@ -72,6 +94,15 @@ class Settings extends Model
     public function getMaxRequestTimeout(): int
     {
         return max(AiModelConfig::MIN_TIMEOUT, min($this->requestTimeout, AiModelConfig::MAX_TIMEOUT));
+    }
+
+    /** The editor run queue priority, clamped to the supported range. Null leaves Craft's default. */
+    public function getEditorQueuePriority(): ?int
+    {
+        if ($this->queuePriority === null) {
+            return null;
+        }
+        return max(self::MIN_QUEUE_PRIORITY, min($this->queuePriority, self::MAX_QUEUE_PRIORITY));
     }
 
     /** @return string[] Labels of rows that still store a literal API key. */

@@ -52,6 +52,7 @@ final class WorkflowRunLifecycleTest extends Unit
                 'capped' => false,
                 'label' => (string)$count,
                 'latestId' => (int)$run->id,
+                'reviewUrl' => \craft\helpers\UrlHelper::urlWithParams($fixture['entry']->getCpEditUrl(), ['autofillRun' => (int)$run->id]),
             ], $service->notificationState($actor));
             self::assertSame(1, $provider->calls);
             self::assertSame((int)$run->id, (int)$service->start($workflow, $fixture['entry'], $actor)->id);

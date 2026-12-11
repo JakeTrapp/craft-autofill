@@ -88,6 +88,7 @@ class Install extends Migration
         (new m261109_000000_run_maintenance())->safeUp();
         (new m261117_000000_automations())->safeUp();
         (new m261118_000000_automation_status_cursor())->safeUp();
+        (new m261210_000000_run_review_seen())->safeUp();
         return true;
     }
 

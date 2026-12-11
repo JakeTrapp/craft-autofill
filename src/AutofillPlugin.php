@@ -49,7 +49,7 @@ class AutofillPlugin extends Plugin
     public const EDITION_LITE = 'lite';
     public const EDITION_PRO = 'pro';
 
-    public string $schemaVersion = '2.3.1';
+    public string $schemaVersion = '2.3.2';
     public bool $hasCpSettings = true;
     public bool $hasCpSection = true;
 
@@ -94,9 +94,12 @@ class AutofillPlugin extends Plugin
             $request = Craft::$app->getRequest();
             if (!$request->getIsConsoleRequest() && $request->getIsCpRequest() && !$request->getIsAjax()) {
                 $actor = Craft::$app->getUser()->getIdentity();
-                if ($actor && ($actor->admin || $actor->can('accessPlugin-autofill'))) {
+                $access = $this->getWorkflowAccess();
+                // Reviewers without the Autofill section still hear about ready results, with a link to the entry.
+                if ($actor && ($access->canAccessSection($actor) || $access->can($actor, 'review') || $access->can($actor, 'run'))) {
                     Craft::$app->getView()->registerJs(Craft::$app->getView()->renderTemplate('autofill/cp/_notifications.js', [
                         'actorId' => (int)$actor->id, 'isPro' => $this->isProEdition(),
+                        'hasSection' => $access->canAccessSection($actor),
                     ]));
                 }
             }
@@ -315,10 +318,9 @@ class AutofillPlugin extends Plugin
 
         Event::on(\craft\services\UserPermissions::class, \craft\services\UserPermissions::EVENT_REGISTER_PERMISSIONS,
             static function(\craft\events\RegisterUserPermissionsEvent $event): void {
-                $event->permissions[] = [
-                    'heading' => 'Autofill',
-                    'permissions' => \jtdev\craftautofill\services\permissions\WorkflowAccess::permissionDefinitions(),
-                ];
+                foreach (\jtdev\craftautofill\services\permissions\WorkflowAccess::permissionGroups() as $group) {
+                    $event->permissions[] = $group;
+                }
             }
         );
         Event::on(\craft\base\Element::class, \craft\base\Element::EVENT_DEFINE_SIDEBAR_HTML,
@@ -344,12 +346,16 @@ class AutofillPlugin extends Plugin
                         $snapshot = new \jtdev\craftautofill\models\Workflow(\craft\helpers\Json::decode($run->definitionJson));
                         $snapshot->showUserPromptInput = false;
                         $rendered[$run->workflowId] = true;
+                        // Editors without the Autofill section stay on entries: no inbox link, and the next item opens on its entry.
+                        $hasSection = $plugin->getWorkflowAccess()->canAccessSection($actor);
+                        $nextRun = $service->nextForReview($run, $actor);
+                        $nextReviewUrl = $nextRun ? $service->reviewUrl($nextRun, $actor) : null;
                         $sidebarHtml .= Craft::$app->getView()->renderTemplate('autofill/fields/autofill/input', [
                             'field' => $plugin->getWorkflowService()->asField($snapshot), 'element' => $element,
                             'sidebar' => true, 'workflowDescription' => $snapshot->description,
                             'testMode' => false, 'selectedRunId' => (int)$run->id,
-                            'autoOpenReview' => true, 'inboxReview' => true,
-                            'nextReviewRunId' => $service->nextForReview($run, $actor)?->id,
+                            'autoOpenReview' => true, 'inboxReview' => $hasSection,
+                            'nextReviewUrl' => $nextReviewUrl,
                         ]);
                     }
                 }

@@ -9,6 +9,7 @@ use craft\web\Controller;
 use jtdev\craftautofill\AutofillPlugin;
 use jtdev\craftautofill\helpers\ErrorMessage;
 use Throwable;
+use yii\web\ForbiddenHttpException;
 use yii\web\Response;
 
 class WorkflowRunController extends Controller
@@ -23,15 +24,19 @@ class WorkflowRunController extends Controller
     public function actionStatus(): Response { return $this->dispatchRun('status'); }
     public function actionCurrent(): Response { return $this->dispatchRun('current'); }
     public function actionRegenerate(): Response { return $this->dispatchRun('regenerate'); }
+    public function actionProcess(): Response { return $this->dispatchRun('process'); }
     public function actionCancel(): Response { return $this->dispatchRun('cancel'); }
     public function actionDecide(): Response { return $this->dispatchRun('decide'); }
+    public function actionSeen(): Response { return $this->dispatchRun('seen'); }
 
     private function dispatchRun(string $operation): Response
     {
         $this->requireCpRequest();
         $this->requirePostRequest();
         $this->requireAcceptsJson();
-        $this->requirePermission('accessPlugin-autofill');
+        // Entry-facing actions: run and review permissions work without access to the Autofill section.
+        // The run service checks each run, workflow and element.
+        $this->requireContentAccess();
         try {
             $actor = Craft::$app->getUser()->getIdentity();
             if ($actor === null) throw new \RuntimeException('Sign in to use Autofill.');
@@ -49,12 +54,24 @@ class WorkflowRunController extends Controller
                     (string)($body['workflowHandle'] ?? ''), (int)($body['elementId'] ?? 0),
                     isset($body['siteId']) ? (int)$body['siteId'] : null,
                 );
-                $run = $service->start($workflow, $element, $actor, (string)($body['userPrompt'] ?? ''));
+                $run = $service->start($workflow, $element, $actor, (string)($body['userPrompt'] ?? ''), editorRun: true);
                 return $this->asJson(['success' => true, 'run' => $service->payload($run, $actor)]);
+            }
+            if ($operation === 'process') {
+                // Release the session lock first so status polling and other editor requests aren't blocked
+                // while the model responds. Keep going if the tab closes; the queued job is the fallback either way.
+                Craft::$app->getSession()->close();
+                ignore_user_abort(true);
+                $run = $service->processInline((int)($body['runId'] ?? 0), $actor);
+                return $this->asJson(['success' => true, 'run' => $service->editorPayload($run, $actor)]);
             }
             if ($operation === 'regenerate' || $operation === 'cancel') {
                 $run = $service->$operation((int)($body['runId'] ?? 0), $actor);
                 return $this->asJson(['success' => true, 'run' => $service->payload($run, $actor)]);
+            }
+            if ($operation === 'seen') {
+                $run = $service->markSeen((int)($body['runId'] ?? 0), $actor);
+                return $this->asJson(['success' => true, 'run' => $service->editorPayload($run, $actor)]);
             }
             if ($operation === 'decide') {
                 $run = $service->decide((int)($body['runId'] ?? 0), (int)($body['index'] ?? -1), $actor,
@@ -69,12 +86,30 @@ class WorkflowRunController extends Controller
         }
     }
 
+    private function requireContentAccess(): void
+    {
+        $this->requireLogin();
+        $actor = Craft::$app->getUser()->getIdentity();
+        if ($actor === null || !AutofillPlugin::getInstance()->getWorkflowAccess()->canUseOnContent($actor)) {
+            throw new ForbiddenHttpException('User is not authorized to perform this action.');
+        }
+    }
+
     private function dispatchOperation(string $action): Response
     {
         $this->requireCpRequest();
         $this->requirePostRequest();
         $this->requireAcceptsJson();
-        $this->requirePermission('accessPlugin-autofill');
+        // Applying from an entry is entry-facing; prompt previews and test-mode parsing stay in the section.
+        if ($action === 'apply') {
+            $this->requireContentAccess();
+            $actor = Craft::$app->getUser()->getIdentity();
+            if (!AutofillPlugin::getInstance()->getWorkflowAccess()->can($actor, 'review')) {
+                throw new ForbiddenHttpException('User is not authorized to perform this action.');
+            }
+        } else {
+            $this->requirePermission('accessPlugin-autofill');
+        }
         try {
             $body = Craft::$app->getRequest()->getBodyParams();
             $runtime = AutofillPlugin::getInstance()->getWorkflowRuntimeService();
@@ -83,7 +118,6 @@ class WorkflowRunController extends Controller
                 (int)($body['elementId'] ?? $body['entryId'] ?? 0),
                 isset($body['siteId']) ? (int)$body['siteId'] : null,
             );
-            if ($action === 'apply') $this->requirePermission('autofill-review');
             if ($action === 'normalize' && !AutofillPlugin::getInstance()->getSettings()->testMode) throw new \RuntimeException('Manual response parsing is only available in test mode.');
             $prompt = (string)($body['userPrompt'] ?? '');
             $result = match ($action) {

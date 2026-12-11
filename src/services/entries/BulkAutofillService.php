@@ -366,7 +366,9 @@ class BulkAutofillService extends Component
             AutofillPlugin::getInstance()->getWorkflowRuntimeService()->assertScope($workflow, $entry);
             if ($user !== null) {
                 AutofillPlugin::getInstance()->getWorkflowAccess()->assertCanRun($workflow, $entry, $user);
-                if (!AutofillPlugin::getInstance()->getWorkflowAccess()->can($user, 'bulk')) throw new RuntimeException('You do not have permission to run bulk Autofill.');
+                // Bulk is a section feature, so the section's workflow view permissions still apply.
+                $access = AutofillPlugin::getInstance()->getWorkflowAccess();
+                if (!$access->can($user, 'bulk') || !$access->canView($workflow, $user)) throw new RuntimeException('You do not have permission to run bulk Autofill.');
             }
         } elseif ($definition->entryTypeUid !== (string)$entry->getType()->uid) {
             throw new RuntimeException('This workflow does not support this entry type.');

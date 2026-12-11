@@ -251,7 +251,14 @@
         const originalButtonLabel = generateButton.textContent;
         let currentRun = null;
         let pollTimer = null;
+        // Open the review as soon as the run is ready: set by the inbox handoff,
+        // or when this editor starts or regenerates a run from this page.
         let autoOpenReview = config.autoOpenReview === true;
+        const autoOpenKey = `autofill:auto-open-review:${String(config.launcherKey || config.instanceId || config.workflowHandle || '')}`;
+        // A run started here that auto-applies fields reloads the page once to show
+        // them; carry the open request across that reload only.
+        const carriedAutoOpenRunId = window.sessionStorage.getItem(autoOpenKey);
+        window.sessionStorage.removeItem(autoOpenKey);
         const requestRun = async (endpoint, payload) => runtime.runRequest(endpoint, payload);
         const runIsWaiting = (run) => run && ['queued', 'running'].includes(run.status);
         const scheduleStatusCheck = (run, delay = 2000) => {
@@ -304,6 +311,9 @@
             currentRun = run;
             root.dataset.autofillRunState = run?.status || 'idle';
             const waiting = runIsWaiting(run);
+            // The open request lasts only until this run stops waiting.
+            const openReview = autoOpenReview && !waiting;
+            if (openReview) autoOpenReview = false;
             generateButton.disabled = !!waiting || ((!!config.selectedRunId || config.canStart === false) && run?.status !== 'ready');
             const regenerate = root.querySelector('[data-autofill-regenerate]');
             const cancel = root.querySelector('[data-autofill-cancel]');
@@ -328,12 +338,14 @@
                         if (editor.serializeForm(true) === baseline) {
                             sessionStorage.setItem(refreshKey, '1');
                             sessionStorage.setItem(`autofill:applied-flash:${config.workflowHandle}:${config.elementId}`, String(automaticApplied));
+                            if (openReview && run.status === 'ready') sessionStorage.setItem(autoOpenKey, String(run.id));
                             window.location.reload();
                             return;
                         }
                         statusMessage(root, `${applied} field(s) saved in the background. This editor has unsaved changes; reload when ready to see the saved values.`);
                         if (notify) window.Craft?.cp?.displayNotice('Autofill saved fields in the background. Your unsaved editor changes have been kept.');
-                        // Still provide the review action for mixed runs; never reload over user edits.
+                        // Open mixed-run review without reloading over user edits.
+                        if (openReview && run.status === 'ready') showRunReview(run);
                         return;
                     }
                 }
@@ -342,22 +354,26 @@
             if (run.status === 'ready') {
                 const appliedMessage = applied ? `${applied} field(s) applied.` : '';
                 statusMessage(root, config.sidebar ? appliedMessage : [appliedMessage, 'Results are ready to review.'].filter(Boolean).join(' '));
-                if (notify) window.Craft?.cp?.displayNotice('Autofill results are ready to review.');
-                if (autoOpenReview) {
-                    autoOpenReview = false;
-                    showRunReview(run);
-                }
+                if (openReview) showRunReview(run);
+                else if (notify) window.Craft?.cp?.displayNotice('Autofill results are ready to review.');
             } else if (run.status === 'completed') {
                 const allUnchanged = run.suggestions?.length && run.suggestions.every(item => item.state === 'unchanged');
                 const completion = allUnchanged ? 'Suggestions already match the saved fields.' : 'Autofill complete.';
                 statusMessage(root, applied ? `${applied} field(s) applied.` : completion);
                 if (notify) window.Craft?.cp?.displayNotice(applied ? 'Autofill fields were applied.' : completion);
-                if (autoOpenReview) {
-                    autoOpenReview = false;
-                    consumeReviewLink(run);
-                }
+                if (openReview) consumeReviewLink(run);
             } else if (run.status === 'failed') statusMessage(root, run.error || 'Autofill failed.');
             if (waiting) scheduleStatusCheck(run);
+        };
+        // Ask the server to process a just-queued run in its own request, so results don't wait behind other
+        // queue work. Polling continues as usual; if this request fails or stops, the queued job finishes the run.
+        const processNow = (run) => {
+            if (!config.processRunActionUrl || run?.status !== 'queued') return;
+            requestRun(config.processRunActionUrl, { runId: run.id })
+                .then(data => {
+                    if (root.isConnected && currentRun?.id === data.run?.id && runIsWaiting(currentRun)) updateRun(data.run, true);
+                })
+                .catch(() => { /* The queued job is the fallback. */ });
         };
         root._autofillStart = async (request) => {
             if (currentRun?.status === 'ready') {
@@ -370,8 +386,10 @@
                 workflowHandle: config.workflowHandle, elementId: Number(config.elementId), siteId: Number(config.siteId) || null,
                 userPrompt: request.userPrompt || '',
             });
+            autoOpenReview = true;
             updateRun(data.run);
             window.Craft?.cp?.runQueue?.();
+            processNow(data.run);
         };
         const applySuggestionServer = async (suggestion) => {
             if (currentRun?.status === 'ready' && Number.isInteger(suggestion.index)) {
@@ -395,7 +413,12 @@
                 updateRun(data.run);
             }
         };
-        const reviewModal = runtime.createReviewModal({ applySuggestion: applySuggestionServer, rejectSuggestion: rejectSuggestionServer, focusMatchedField: runtime.focusMatchedField, instanceId: config.instanceId, fieldRoot: editorRoot });
+        // Opening and closing a saved run's review takes it out of the inbox and notifications;
+        // undecided fields stay reviewable here.
+        const markReviewSeen = async () => {
+            if (config.seenRunActionUrl && currentRun?.status === 'ready') await requestRun(config.seenRunActionUrl, { runId: currentRun.id });
+        };
+        const reviewModal = runtime.createReviewModal({ applySuggestion: applySuggestionServer, rejectSuggestion: rejectSuggestionServer, focusMatchedField: runtime.focusMatchedField, instanceId: config.instanceId, fieldRoot: editorRoot, onFinish: markReviewSeen });
         const lockButton = async (button, callback) => {
             button.disabled = true;
             try { await callback(); }
@@ -410,8 +433,10 @@
             if (!currentRun || !window.confirm('Generate new results using the current workflow and saved content? Existing applied values stay saved; pending results are retained in history.')) return;
             try {
                 const data = await requestRun(config.regenerateRunActionUrl, { runId: currentRun.id });
+                autoOpenReview = true;
                 updateRun(data.run);
                 window.Craft?.cp?.runQueue?.();
+                processNow(data.run);
             } catch (error) { statusMessage(root, error.message); }
         });
         root.querySelector('[data-autofill-cancel]')?.addEventListener('click', async () => {
@@ -455,7 +480,9 @@
         if (!isTestMode && Number(config.elementId)) {
             requestRun(config.selectedRunId ? config.runStatusActionUrl : config.currentRunActionUrl, config.selectedRunId ? { runId: config.selectedRunId } : { workflowHandle: config.workflowHandle, elementId: Number(config.elementId), siteId: Number(config.siteId) || null })
                 .then(data => {
-                    if (root.isConnected && !currentRun) updateRun(data.run);
+                    if (!root.isConnected || currentRun) return;
+                    if (carriedAutoOpenRunId && String(data.run?.id) === carriedAutoOpenRunId) autoOpenReview = true;
+                    updateRun(data.run);
                 })
                 .catch(error => {
                     if (root.isConnected && !currentRun) statusMessage(root, error.message);

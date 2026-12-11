@@ -12,9 +12,17 @@ class RunWorkflowJob extends BaseJob implements RetryableJobInterface
 {
     public int $runId;
 
+    /** Queue priority this job was pushed with, so a lock re-check keeps it. Null is Craft's default. */
+    public ?int $priority = null;
+
     public function execute($queue): void
     {
-        AutofillPlugin::getInstance()->getWorkflowRunService()->process($this->runId);
+        $runs = AutofillPlugin::getInstance()->getWorkflowRunService();
+        // Another request (normally the editor's immediate run) holds the lock. Check again later instead of
+        // dropping the run, so the queue still finishes it if that request dies.
+        if (!$runs->process($this->runId)) {
+            $runs->recheckLater($this->runId, $this->priority);
+        }
     }
 
     /** A run can make a generation request and one repair request, plus saving time. */

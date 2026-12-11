@@ -17,29 +17,109 @@ use RuntimeException;
 /** Workflow sharing never replaces Craft's content and field authorization. */
 class WorkflowAccess extends Component
 {
-    public static function permissionDefinitions(): array
+    /** Capabilities used on entries and assets. They work without access to the Autofill section. */
+    public const ENTRY_CAPABILITIES = ['run', 'review', 'reviewOthers'];
+
+    /**
+     * Permission groups for Craft's permission screen. Handles are unchanged from earlier releases,
+     * so saved user and group permissions keep working.
+     * @return array<int, array{heading: string, permissions: array<string, array>}>
+     */
+    public static function permissionGroups(): array
     {
-        $labels = [
-            'view' => 'View own workflows', 'viewOthers' => 'View other users’ public workflows',
-            'create' => 'Create workflows', 'edit' => 'Edit own workflows',
-            'editOthers' => 'Edit other users’ public workflows', 'run' => 'Run workflows',
-            'bulk' => 'Run bulk Autofill', 'review' => 'Review and apply results',
-            'reviewOthers' => 'Review other users’ public results',
-            'automatic' => 'Configure automatic application', 'delete' => 'Archive own workflows',
-            'deleteOthers' => 'Archive other users’ public workflows',
-            'automations' => 'Manage own automations',
-            'automationsOthers' => 'Manage other users’ automations',
+        $group = static function(array $labels): array {
+            $permissions = [];
+            foreach ($labels as $key => $definition) {
+                $permissions['autofill-' . $key] = is_array($definition) ? $definition : ['label' => $definition];
+            }
+            return $permissions;
+        };
+        return [
+            [
+                'heading' => 'Autofill: on entries and assets',
+                'permissions' => $group([
+                    'run' => [
+                        'label' => 'Run workflows on entries and assets',
+                        'info' => 'Shows the Autofill workflows that apply to an entry or asset, lets the user run them and review and apply their own results. Craft’s permissions to view and save that content still apply. Doesn’t need “Access Autofill”.',
+                    ],
+                    'review' => [
+                        'label' => 'Review and apply results',
+                        'info' => 'Accept or reject suggestions from the user’s own runs (even without “Run workflows”) and apply suggestions directly from an Autofill field. Needed to review other users’ results.',
+                    ],
+                    'reviewOthers' => [
+                        'label' => 'Review other users’ results from shared workflows',
+                        'info' => 'Also needs “Review and apply results”.',
+                    ],
+                ]),
+            ],
+            [
+                'heading' => 'Autofill: section',
+                'permissions' => $group([
+                    'view' => [
+                        'label' => 'View own workflows',
+                        'info' => 'The permissions in this group only work with “Access Autofill”, under General → Access the control panel.',
+                    ],
+                    'viewOthers' => 'View other users’ shared workflows',
+                    'create' => 'Create workflows',
+                    'edit' => 'Edit own workflows',
+                    'editOthers' => 'Edit other users’ shared workflows',
+                    'delete' => 'Archive own workflows',
+                    'deleteOthers' => 'Archive other users’ shared workflows',
+                    'bulk' => 'Run bulk Autofill',
+                    'automatic' => 'Configure automatic application',
+                    'automations' => 'Manage own automations',
+                    'automationsOthers' => 'Manage other users’ automations',
+                ]),
+            ],
         ];
-        $permissions = [];
-        foreach ($labels as $key => $label) {
-            $permissions['autofill-' . $key] = ['label' => $label];
-        }
-        return $permissions;
     }
 
+    /** Every Autofill permission, keyed by handle. */
+    public static function permissionDefinitions(): array
+    {
+        return array_merge(...array_column(self::permissionGroups(), 'permissions'));
+    }
+
+    /**
+     * Entry capabilities (run, review, reviewOthers) need only their own permission.
+     * Everything else also needs access to the Autofill section.
+     */
     public function can(User $user, string $capability): bool
     {
-        return (bool)$user->admin || ($user->can('accessPlugin-autofill') && $user->can('autofill-' . $capability));
+        if ($user->admin) return true;
+        if (!$user->can('autofill-' . $capability)) return false;
+        return in_array($capability, self::ENTRY_CAPABILITIES, true) || $this->canAccessSection($user);
+    }
+
+    public function canAccessSection(User $user): bool
+    {
+        return (bool)$user->admin || $user->can('accessPlugin-autofill');
+    }
+
+    /** Whether the user can use Autofill on entries and assets at all (launchers, runs, reviews, notices). */
+    public function canUseOnContent(User $user): bool
+    {
+        if ($this->canAccessSection($user)) return true;
+        foreach (self::ENTRY_CAPABILITIES as $capability) {
+            if ($this->can($user, $capability)) return true;
+        }
+        return false;
+    }
+
+    /** Sharing only: the owner and administrators see private workflows; everyone may see shared (public) ones. */
+    public function isSharedWith(Workflow $workflow, User $user): bool
+    {
+        return (bool)$user->admin || $this->owns($workflow, $user) || $workflow->visibility === 'public';
+    }
+
+    /**
+     * Whether an editor sees this workflow's launcher on content. "View workflows" permissions only
+     * govern the section's workflow pages, so run/review permissions are enough here.
+     */
+    public function canSeeLauncher(Workflow $workflow, User $user): bool
+    {
+        return $this->canView($workflow, $user)
+            || ($this->isSharedWith($workflow, $user) && ($this->can($user, 'run') || $this->can($user, 'review')));
     }
 
     public function owns(Workflow $workflow, User $user): bool
@@ -64,7 +144,7 @@ class WorkflowAccess extends Component
 
     public function assertCanRun(Workflow $workflow, ElementInterface $element, User $user): void
     {
-        if (!$this->canView($workflow, $user) || !$this->can($user, 'run') || $workflow->archived) {
+        if ($workflow->archived || !$this->can($user, 'run') || !$this->isSharedWith($workflow, $user)) {
             throw new RuntimeException('You do not have permission to run this workflow.');
         }
         if (!Craft::$app->getElements()->canView($element, $user) || !Craft::$app->getElements()->canSave($element, $user)) {

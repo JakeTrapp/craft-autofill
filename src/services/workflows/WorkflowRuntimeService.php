@@ -441,7 +441,7 @@ class WorkflowRuntimeService extends Component
                 $access = AutofillPlugin::getInstance()->getWorkflowAccess();
                 if (!$access->can($actor, 'review')) throw new RuntimeException('You do not have permission to apply suggestions.');
                 $workflow = AutofillPlugin::getInstance()->getWorkflowService()->getByHandle($definition->workflowHandle);
-                if ($workflow !== null && !$access->canView($workflow, $actor)) throw new RuntimeException('This workflow is unavailable.');
+                if ($workflow !== null && !$access->isSharedWith($workflow, $actor)) throw new RuntimeException('This workflow is unavailable.');
                 if (!$access->canUseField($workflow ?? new Workflow(['scope' => $definition->scope, 'entryTypeUid' => $definition->entryTypeUid, 'volumeUid' => $definition->volumeUid]), (string)($suggestion['targetFieldUid'] ?? ''), $actor, $element, true)) throw new RuntimeException('You cannot edit this output field.');
             }
         }

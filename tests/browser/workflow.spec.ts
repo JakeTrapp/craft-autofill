@@ -155,10 +155,10 @@ test('create workflow, configure field, generate, review, and persist', async ({
   await title.fill('Browser E2E updated title');
   const inlineRuntime = workflowRuntimes.first();
   await inlineRuntime.locator('[data-autofill-generate]').click();
-  await expect(inlineRuntime.locator('[data-autofill-generate]')).toHaveText('Review results', { timeout: 30000 });
-  await inlineRuntime.locator('[data-autofill-generate]').click();
+  // A run started from the field opens its review by itself once it is ready.
   const modal = page.locator('[data-autofill-review-modal]:not([hidden])');
-  await expect(modal).toHaveCount(1);
+  await expect(modal).toHaveCount(1, { timeout: 30000 });
+  await expect(inlineRuntime.locator('[data-autofill-generate]')).toHaveText('Review results');
   await expect(modal).toHaveJSProperty('open', true);
   await expectCurrentReview(modal, reviewRows[0], 0, reviewRows.length);
   await expect(title).toHaveValue('Browser E2E updated title');
@@ -240,11 +240,10 @@ test('asset workflow generates and persists alt text and caption', async ({ page
   await expect(assetRuntime).toBeVisible();
   const assetInstanceId = await assetRuntime.getAttribute('data-autofill-instance-id');
   await assetRuntime.locator('[data-autofill-generate]').click();
-  await expect(assetRuntime.locator('[data-autofill-generate]')).toHaveText('Review results', { timeout: 30000 });
-  await assetRuntime.locator('[data-autofill-generate]').click();
 
   const modal = page.locator(`[data-autofill-review-modal][data-autofill-instance-id="${assetInstanceId}"]`);
-  await expect(modal).toHaveJSProperty('open', true);
+  await expect(modal).toHaveJSProperty('open', true, { timeout: 30000 });
+  await expect(assetRuntime.locator('[data-autofill-generate]')).toHaveText('Review results');
   await expect(modal.locator('[data-autofill-review-field]')).toContainText(/alt/i);
   await expect(modal.locator('[data-autofill-review-editor] textarea, [data-autofill-review-editor] input').first()).toHaveValue(/Fixture generated value/);
   fs.mkdirSync('tests/browser/artifacts', { recursive: true });
@@ -394,10 +393,9 @@ test('mixed invalid results can be corrected or skipped without losing valid sug
   await expect(sidebar.locator('[data-autofill-toggle][aria-expanded="true"]')).toHaveCount(1);
   await runtime.locator('[data-autofill-user-prompt]').fill('AUTOFILL_EDGE_REVIEW_FIXTURE');
   await runtime.locator('[data-autofill-generate]').click();
-  await expect(runtime.locator('[data-autofill-generate]')).toHaveText('Review', { timeout: 30000 });
-  await runtime.locator('[data-autofill-generate]').click();
   const modal = page.locator('[data-autofill-review-modal]:not([hidden])');
-  await expect(modal).toHaveCount(1);
+  await expect(modal).toHaveCount(1, { timeout: 30000 });
+  await expect(runtime.locator('[data-autofill-generate]')).toHaveText('Review');
   await expect(modal.locator('[data-autofill-review-errors]')).toContainText('not valid');
   await expect(modal.locator('[data-autofill-review-raw-value]')).toContainText('unexpected');
   await expect(modal.locator('[data-autofill-accept]')).toBeDisabled();
@@ -664,11 +662,233 @@ test('mixed automatic results refresh saved fields while manual results remain p
   await target.fill('Before automatic refresh');
   const runtime = page.locator(`[data-autofill-runtime][data-autofill-config*='"workflowHandle":"${data.protectedWorkflowHandle}"']`);
   await runtime.locator('[data-autofill-generate]').click();
-  await expect(runtime.locator('[data-autofill-generate]')).toHaveText('Review', { timeout: 30000 });
-  await expect(target).toHaveValue('Fixture generated value for Browser generated summary');
-  await runtime.locator('[data-autofill-generate]').click();
+  // The automatic field reloads the editor once; the review for the manual field still opens by itself.
   const modal = page.locator('[data-autofill-review-modal]:not([hidden])');
-  await expect(modal).toHaveJSProperty('open', true);
+  await expect(modal).toHaveJSProperty('open', true, { timeout: 30000 });
+  await expect(runtime.locator('[data-autofill-generate]')).toHaveText('Review');
+  await expect(target).toHaveValue('Fixture generated value for Browser generated summary');
   await expect(modal.locator('[data-autofill-review-status]')).toHaveText('1 of 1');
   await expect(modal.locator('[data-autofill-review-field]')).toHaveText('Title');
 });
+
+test('sidebar regenerate opens the review when ready, but a reload during the run does not', async ({ page }) => {
+  // Runs after the mixed-results test, which shows the protected workflow in the sidebar and leaves a pending run.
+  const data = fixture();
+  await login(page, data);
+  await page.goto(data.editorPath);
+  const sidebar = page.getByRole('region', { name: 'Autofill workflows' });
+  const runtime = sidebar.locator(`[data-autofill-runtime][data-autofill-config*='"workflowHandle":"${data.protectedWorkflowHandle}"']`);
+  const button = runtime.locator('[data-autofill-generate]');
+  const modal = page.locator('[data-autofill-review-modal]:not([hidden])');
+  await expect(button).toHaveText('Review');
+  await expect(modal).toHaveCount(0);
+
+  const regenerate = async () => {
+    page.once('dialog', dialog => dialog.accept());
+    await runtime.locator('[data-autofill-regenerate]').click();
+  };
+  await regenerate();
+  await expect(modal).toHaveJSProperty('open', true, { timeout: 30000 });
+  await expect(modal.locator('[data-autofill-review-field]')).toHaveText('Title');
+  await expect(button).toHaveText('Review');
+  const closeReload = page.waitForEvent('framenavigated', { predicate: frame => frame === page.mainFrame() });
+  await modal.locator('[data-autofill-close]').click();
+  await closeReload;
+  await expect(button).toHaveText('Review');
+  await expect(modal).toHaveCount(0);
+
+  // Hold the Craft queue and the immediate-run request so the run is still waiting when the editor reloads.
+  await page.route(/queue(?:%2F|\/)run/, route => route.abort());
+  await page.route(/workflow-run(?:%2F|\/)process/, route => route.abort());
+  await regenerate();
+  await expect(button).toHaveText('Running…');
+  await page.reload();
+  await expect(button).toHaveText('Running…');
+  await page.unroute(/queue(?:%2F|\/)run/);
+  await page.unroute(/workflow-run(?:%2F|\/)process/);
+  await page.evaluate(() => (window as any).Craft.sendActionRequest('POST', 'queue/run'));
+  await expect(button).toHaveText('Review', { timeout: 30000 });
+  await page.waitForTimeout(1000);
+  await expect(modal).toHaveCount(0);
+  fs.mkdirSync('tests/browser/artifacts', { recursive: true });
+  await page.screenshot({ path: 'tests/browser/artifacts/reload-during-run.png', fullPage: true });
+  await button.click();
+  await expect(modal).toHaveJSProperty('open', true);
+});
+
+for (const [label, width, height] of [['desktop', 1280, 900], ['phone', 390, 844]] as const) {
+  test(`editor runs are processed immediately, with the queue as the fallback (${label})`, async ({ page }) => {
+    const data = fixture();
+    await page.setViewportSize({ width, height });
+    await login(page, data);
+    // Block Craft's web queue runner so only the editor's immediate request can finish a run.
+    let queueBlocked = true;
+    let queueRuns = 0;
+    let processRequests = 0;
+    let processMode: 'normal' | 'slow' | 'drop' = 'normal';
+    await page.route(url => /queue(?:\/|%2F)run/.test(url.toString()), route => {
+      if (!queueBlocked) return route.continue();
+      queueRuns++;
+      return route.abort();
+    });
+    await page.route(url => /workflow-run(?:\/|%2F)process/.test(url.toString()), async route => {
+      processRequests++;
+      if (processMode === 'drop') return route.abort();
+      if (processMode === 'slow') await new Promise(resolve => setTimeout(resolve, 1500));
+      return route.continue();
+    });
+    page.on('dialog', dialog => dialog.accept());
+
+    // Show the protected workflow in the sidebar if an earlier test hasn't already.
+    await page.goto(`/admin/autofill/workflows/edit/${data.protectedWorkflowHandle}`);
+    await page.locator('.af-settings-disclosure > summary').click();
+    const showOnSidebar = page.getByRole('checkbox', { name: 'Show this workflow in the entry sidebar' });
+    if (!(await showOnSidebar.isChecked())) {
+      await showOnSidebar.press('Space');
+      await page.locator('#header').getByRole('button', { name: 'Save workflow' }).click();
+      await expect(page.getByText('Workflow saved.', { exact: true })).toBeVisible();
+    }
+    await page.goto(data.editorPath);
+    await page.waitForLoadState('networkidle');
+    const runtime = page.getByRole('region', { name: 'Autofill workflows' })
+      .locator(`[data-autofill-runtime][data-autofill-config*='"workflowHandle":"${data.protectedWorkflowHandle}"']`);
+    await expect(runtime).toHaveCount(1);
+    const config = JSON.parse((await runtime.getAttribute('data-autofill-config')) ?? '{}') as { processRunActionUrl?: string | null };
+    expect(config.processRunActionUrl).toContain('workflow-run');
+    const generate = runtime.locator('[data-autofill-generate]');
+    const dismiss = runtime.locator('[data-autofill-cancel]');
+    const regenerate = runtime.locator('[data-autofill-regenerate]');
+    const reveal = async () => {
+      if (!(await generate.isVisible())) await page.locator('#details-btn, button[aria-controls="details"]').first().click().catch(() => {});
+      await generate.scrollIntoViewIfNeeded();
+    };
+    // Runs started here open their review by itself when ready; closing it reloads the editor.
+    const modal = page.locator('[data-autofill-review-modal]:not([hidden])');
+    const closeAutoOpenedReview = async () => {
+      await expect(modal).toHaveJSProperty('open', true, { timeout: 15000 });
+      const reloaded = page.waitForEvent('framenavigated', { predicate: frame => frame === page.mainFrame() });
+      await modal.locator('[data-autofill-close]').click();
+      await reloaded;
+      await page.waitForLoadState('networkidle');
+      await reveal();
+      await expect(generate).toHaveText('Review', { timeout: 15000 });
+    };
+    await reveal();
+    await expect(generate).toHaveText(/^(Run|Review)$/, { timeout: 30000 });
+    if ((await generate.textContent()) === 'Review') {
+      await dismiss.click();
+      await expect(generate).not.toHaveText(/Review/);
+    }
+
+    // Start: the run shows Running…, then results arrive with the queue blocked.
+    processMode = 'slow';
+    await generate.click();
+    await expect(generate).toHaveText('Running…');
+    await page.screenshot({ path: `docs/reviews/immediate-editor-runs/after-running-${label}.png` });
+    await expect(generate).toHaveText('Review', { timeout: 15000 });
+    await page.screenshot({ path: `docs/reviews/immediate-editor-runs/after-ready-${label}.png` });
+    expect(processRequests).toBe(1);
+    await closeAutoOpenedReview();
+
+    // Regenerate also processes immediately.
+    processMode = 'normal';
+    const regenerated = page.waitForResponse(response => /workflow-run(?:\/|%2F)regenerate/.test(response.url()));
+    const processed = page.waitForResponse(response => /workflow-run(?:\/|%2F)process/.test(response.url()));
+    await regenerate.click();
+    const regeneratedRun = (await (await regenerated).json()).run as { id: number; status: string };
+    expect(regeneratedRun.status).toBe('queued');
+    const processedRun = (await (await processed).json()).run as { id: number; status: string };
+    expect(processedRun).toMatchObject({ id: regeneratedRun.id, status: 'ready' });
+    await expect(generate).toHaveText('Review', { timeout: 15000 });
+    expect(processRequests).toBe(2);
+    await closeAutoOpenedReview();
+
+    // Fallback: the immediate request never reaches the server, so the run waits for the queue.
+    await dismiss.click();
+    await expect(generate).not.toHaveText(/Review/);
+    processMode = 'drop';
+    await generate.click();
+    await expect(generate).toHaveText('Running…');
+    await expect(runtime.locator('[data-autofill-sidebar-state]')).toHaveText('Waiting for the Craft queue…');
+    await page.waitForTimeout(3000);
+    await expect(generate).toHaveText('Running…');
+    expect(processRequests).toBe(3);
+    queueBlocked = false;
+    await page.evaluate(() => (window as unknown as { Craft: { cp: { runQueue: () => void } } }).Craft.cp.runQueue());
+    await expect(generate).toHaveText('Review', { timeout: 30000 });
+    expect(queueRuns).toBeGreaterThan(0);
+    await closeAutoOpenedReview();
+
+    // Leave no pending run behind for later tests.
+    await dismiss.click();
+    await expect(generate).not.toHaveText(/Review/);
+  });
+}
+
+for (const [label, width, height] of [['desktop', 1280, 900], ['phone', 390, 844]] as const) {
+  test(`a mixed run still opens its review when the editor typed while it ran (${label})`, async ({ page }) => {
+    const data = fixture();
+    await page.setViewportSize({ width, height });
+    await login(page, data);
+    page.on('dialog', dialog => dialog.accept());
+    // Hold the queue and the immediate request so the editor can type while the run waits.
+    let hold = true;
+    await page.route(url => /queue(?:\/|%2F)run|workflow-run(?:\/|%2F)process/.test(url.toString()), route => hold ? route.abort() : route.continue());
+
+    await page.goto(`/admin/autofill/workflows/edit/${data.protectedWorkflowHandle}`);
+    await page.locator('.af-settings-disclosure > summary').click();
+    const showOnSidebar = page.getByRole('checkbox', { name: 'Show this workflow in the entry sidebar' });
+    if (!(await showOnSidebar.isChecked())) {
+      await showOnSidebar.press('Space');
+      await page.locator('#header').getByRole('button', { name: 'Save workflow' }).click();
+      await expect(page.getByText('Workflow saved.', { exact: true })).toBeVisible();
+    }
+    await page.goto(data.editorPath);
+    await page.waitForLoadState('networkidle');
+    const runtime = page.getByRole('region', { name: 'Autofill workflows' })
+      .locator(`[data-autofill-runtime][data-autofill-config*='"workflowHandle":"${data.protectedWorkflowHandle}"']`);
+    const generate = runtime.locator('[data-autofill-generate]');
+    const reveal = async () => {
+      if (!(await generate.isVisible())) await page.locator('#details-btn, button[aria-controls="details"]').first().click().catch(() => {});
+      await generate.scrollIntoViewIfNeeded();
+    };
+    await reveal();
+    await expect(generate).toHaveText(/^(Run|Review)$/, { timeout: 30000 });
+    if ((await generate.textContent()) === 'Review') {
+      await runtime.locator('[data-autofill-cancel]').click();
+      await expect(generate).not.toHaveText(/Review/);
+    }
+
+    // Save a different value first, so the automatic output really changes and is saved in the background,
+    // and the run starts from a clean editor (a dirty one would be saved and reloaded first).
+    await page.locator(`[name="fields[${data.targetFieldHandle}]"]`).first().fill(`Before dirty run (${label})`);
+    await page.keyboard.press('ControlOrMeta+s');
+    await expect(page.getByText(/(Entry|Changes) saved/).first()).toBeVisible();
+    await page.goto(data.editorPath);
+    await page.waitForLoadState('networkidle');
+    await reveal();
+    await expect(generate).toHaveText('Run', { timeout: 30000 });
+    const started = page.waitForResponse(response => /workflow-run(?:\/|%2F)start/.test(response.url()));
+    await generate.click();
+    const runId = ((await (await started).json()).run as { id: number }).id;
+    await expect(generate).toHaveText('Running…');
+    // The editor keeps working: this leaves the form with unsaved changes. Hold Craft's draft autosave so the
+    // edit stays unsaved in this page, as it does while an autosave is pending or when autosave is off.
+    await page.route(url => /elements(?:\/|%2F)save-draft/.test(url.toString()), route => route.abort());
+    const title = page.locator('#title');
+    if (!(await title.isVisible())) await page.keyboard.press('Escape').catch(() => {});
+    await title.fill(`Unsaved edit during run (${label})`);
+
+    hold = false;
+    await page.evaluate(() => (window as any).Craft.sendActionRequest('POST', 'queue/run'));
+    const modal = page.locator('[data-autofill-review-modal]:not([hidden])');
+    await expect(modal).toHaveJSProperty('open', true, { timeout: 30000 });
+    await expect(modal.locator('[data-autofill-review-field]')).toHaveText('Title');
+    await expect(runtime.locator('[data-autofill-sidebar-state]')).toContainText('saved in the background');
+    await expect(title).toHaveValue(`Unsaved edit during run (${label})`);
+    await page.screenshot({ path: `docs/reviews/editor-experience/mixed-run-dirty-editor-${label}.png` });
+
+    // Leave no pending run behind.
+    await page.evaluate(runId => (window as any).Craft.sendActionRequest('POST', 'autofill/workflow-run/cancel', { data: { runId } }), runId);
+  });
+}

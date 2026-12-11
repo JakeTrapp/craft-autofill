@@ -52,4 +52,22 @@ final class SettingsTest extends TestCase
         self::assertFalse($settings->validate());
         self::assertStringContainsString('unsupported reasoning effort', implode(' ', $settings->getErrors('modelConfigs')));
     }
+
+    public function testQueuePriorityDefaultsAheadOfBlitzAndIsValidated(): void
+    {
+        $settings = new Settings();
+        self::assertSame(5, $settings->queuePriority);
+        self::assertSame(5, $settings->getEditorQueuePriority());
+        self::assertTrue($settings->validate(['queuePriority']));
+
+        foreach ([1, 1024, null] as $valid) {
+            $settings->queuePriority = $valid;
+            self::assertTrue($settings->validate(['queuePriority']), var_export($valid, true));
+            self::assertSame($valid, $settings->getEditorQueuePriority());
+        }
+        foreach ([0, -1, 1025] as $invalid) {
+            $settings->queuePriority = $invalid;
+            self::assertFalse($settings->validate(['queuePriority']), (string)$invalid);
+        }
+    }
 }

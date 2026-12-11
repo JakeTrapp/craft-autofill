@@ -32,6 +32,8 @@ class InboxController extends Controller
         }
         $query = WorkflowRunRecord::find()->orderBy(['id' => SORT_DESC]);
         if ($status !== 'all') $query->where(['status' => $status]);
+        // Reviews someone opened and closed leave the ready list; their fields stay on the entry.
+        if ($status === 'ready') $query->andWhere(['reviewSeenAt' => null]);
         if ($automationId !== null) $query->andWhere(['automationId' => $automationId]);
         $runs = [];
         foreach ($query->each() as $run) {

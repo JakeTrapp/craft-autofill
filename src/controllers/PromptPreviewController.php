@@ -73,7 +73,7 @@ class PromptPreviewController extends Controller
             if (!$workflow) throw new RuntimeException('Select a saved workflow before starting Autofill.');
             $element = Craft::$app->getElements()->getElementById((int)($body['entryId'] ?? 0), \craft\elements\Entry::class, isset($body['siteId']) ? (int)$body['siteId'] : null);
             if (!$element) throw new RuntimeException('Save the content before starting Autofill.');
-            $run = $plugin->getWorkflowRunService()->start($workflow, $element, Craft::$app->getUser()->getIdentity(), (string)($body['userPrompt'] ?? ''));
+            $run = $plugin->getWorkflowRunService()->start($workflow, $element, Craft::$app->getUser()->getIdentity(), (string)($body['userPrompt'] ?? ''), editorRun: true);
             return $this->asJson(['success' => true, 'run' => $plugin->getWorkflowRunService()->payload($run, Craft::$app->getUser()->getIdentity())]);
         } catch (Throwable $error) {
             return $this->asJson(['success' => false, 'error' => ErrorMessage::forUser($error)]);

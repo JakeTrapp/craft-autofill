@@ -3,7 +3,7 @@
     window.AutofillInputRuntime = window.AutofillInputRuntime || {};
     const runtime = window.AutofillInputRuntime;
 
-    runtime.createReviewModal = ({ applySuggestion, rejectSuggestion, focusMatchedField, instanceId, fieldRoot = document }) => {
+    runtime.createReviewModal = ({ applySuggestion, rejectSuggestion, focusMatchedField, instanceId, fieldRoot = document, onFinish = null }) => {
         let suggestions = [];
         let currentIndex = 0;
         let appliedCount = 0;
@@ -142,10 +142,14 @@
             isLoading = false;
         };
 
-        const finishReview = ({ reloadPage = false } = {}) => {
+        const finishReview = async ({ reloadPage = false } = {}) => {
             suggestions = [];
             currentIndex = 0;
             teardown();
+            // Let the launcher record that this review was seen before the page reloads.
+            if (onFinish) {
+                try { await onFinish(); } catch (_error) { /* Closing must never be blocked. */ }
+            }
 
             if (reloadPage) {
                 window.location.reload();

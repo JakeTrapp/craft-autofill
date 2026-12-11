@@ -3,7 +3,7 @@
 {% set autofillInstanceId = autofillLauncherKey ~ '-' ~ random(2147483647) %}
 {% set runtimePlugin = craft.app.plugins.getPlugin('autofill') %}
 {% set runtimeWorkflow = runtimePlugin.workflowService.getByHandle(field.workflowHandle ?? '') %}
-{% set canStartRun = currentUser and runtimeWorkflow and not runtimeWorkflow.archived and runtimePlugin.workflowAccess.canView(runtimeWorkflow, currentUser) and runtimePlugin.workflowAccess.can(currentUser, 'run') %}
+{% set canStartRun = currentUser and runtimeWorkflow and not runtimeWorkflow.archived and runtimePlugin.workflowAccess.isSharedWith(runtimeWorkflow, currentUser) and runtimePlugin.workflowAccess.can(currentUser, 'run') %}
 {% set previewConfig = {
     canStart: canStartRun,
     sidebar: sidebar ?? false,
@@ -21,8 +21,10 @@
     currentRunActionUrl: actionUrl('autofill/workflow-run/current'),
     runStatusActionUrl: actionUrl('autofill/workflow-run/status'),
     regenerateRunActionUrl: actionUrl('autofill/workflow-run/regenerate'),
+    processRunActionUrl: runtimePlugin and runtimePlugin.settings.runEditorRunsImmediately ? actionUrl('autofill/workflow-run/process') : null,
     cancelRunActionUrl: actionUrl('autofill/workflow-run/cancel'),
     decideRunActionUrl: actionUrl('autofill/workflow-run/decide'),
+    seenRunActionUrl: actionUrl('autofill/workflow-run/seen'),
     generateSuggestionsActionUrl: actionUrl('autofill/workflow-run/generate'),
     responseNormalizeActionUrl: actionUrl('autofill/workflow-run/normalize'),
     applySuggestionActionUrl: actionUrl('autofill/workflow-run/apply'),
@@ -67,8 +69,8 @@
     {% endif %}
     <div class="autofill-runtime__body"{% if isSidebar %} id="{{ autofillDomId }}-body" data-autofill-sidebar-body hidden{% endif %}>
         <div class="autofill-runtime__primary">
-            {% if inboxReview ?? false %}
-                <p class="autofill-sidebar-review-links"><a href="{{ url('autofill/inbox') }}">{{ 'Back to inbox'|t('autofill') }}</a>{% if nextReviewRunId ?? null %} · <a href="{{ url('autofill/inbox/' ~ nextReviewRunId) }}">{{ 'Review next item'|t('autofill') }}</a>{% endif %}</p>
+            {% if (inboxReview ?? false) or (nextReviewUrl ?? null) %}
+                <p class="autofill-sidebar-review-links">{% if inboxReview ?? false %}<a href="{{ url('autofill/inbox') }}">{{ 'Back to inbox'|t('autofill') }}</a>{% endif %}{% if nextReviewUrl ?? null %}{% if inboxReview ?? false %} · {% endif %}<a href="{{ nextReviewUrl }}">{{ 'Review next item'|t('autofill') }}</a>{% endif %}</p>
             {% endif %}
             {% if isSidebar and workflowDescription|default('') %}
                 <p class="autofill-sidebar-description">{{ workflowDescription|e }}</p>

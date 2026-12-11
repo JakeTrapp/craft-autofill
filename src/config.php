@@ -16,4 +16,16 @@ return [
     // Output token limit sent to every provider (256–200000). Null uses each provider's default
     // (Anthropic: 8192). Raise this if responses are reported as cut off.
     'maxOutputTokens' => null,
+
+    // Queue priority for runs an editor starts or regenerates from an entry or asset (1–1024, lower runs
+    // sooner). The default, 5, puts them ahead of Blitz's cache refresh jobs (10) and Craft's default (1024).
+    // Null uses Craft's default. Bulk, automation and agent runs always use Craft's default.
+    // Priority only orders waiting jobs: a job a queue worker has already started still finishes first.
+    'queuePriority' => 5,
+
+    // Process a single run started or regenerated from an entry or asset editor right away, in the
+    // editor's web request, instead of waiting behind other Craft queue work. The queued job stays as
+    // the fallback and finishes the run if that request stops (for example at max_execution_time).
+    // Bulk and automation runs always use the queue. Set to false to use only the queue.
+    'runEditorRunsImmediately' => true,
 ];

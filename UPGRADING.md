@@ -19,9 +19,9 @@ Administrators retain full Autofill access. For other users, enable plugin acces
 | View own / view others | Inspect owned workflows or other users' public workflows and accessible runs |
 | Create | Create workflows within allowed Craft content scopes |
 | Edit own / edit others | Change owned definitions or other users' public definitions, except administrator-managed definitions |
-| Run | Start generation on content the user can edit |
+| Run | Start generation on content the user can edit. Run and Review work on entries and assets without plugin access; everything else needs it. |
 | Bulk | Start Pro batches |
-| Review / review others | Accept or reject eligible results. Viewing or reviewing another user's public results also requires Review other users’ public results and View other users’ public workflows. |
+| Review / review others | Accept or reject eligible results. Reviewing another user's results from a shared workflow also requires Review other users’ results. |
 | Configure automatic application | Enable automatic application and edit existing automatic output rows |
 | Archive own / archive others | Remove eligible definitions from new-run selection |
 

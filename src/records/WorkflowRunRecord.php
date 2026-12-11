@@ -26,6 +26,7 @@ use craft\db\ActiveRecord;
  * @property string|null $suggestionsJson
  * @property string|null $errorMessage
  * @property string|null $generationCompletedAt
+ * @property string|null $reviewSeenAt
  * @property string $dateCreated
  * @property string $dateUpdated
  * @property string $uid

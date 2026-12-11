@@ -13,6 +13,7 @@ use craft\elements\Entry;
 use craft\elements\User;
 use craft\fields\Assets;
 use craft\helpers\Json;
+use craft\helpers\Queue;
 use jtdev\craftautofill\AutofillPlugin;
 use jtdev\craftautofill\jobs\RunWorkflowJob;
 use jtdev\craftautofill\models\Workflow;
@@ -32,8 +33,9 @@ class WorkflowRunService extends Component
     /**
      * @param bool $deferQueue Leave the generation job unpushed so a caller holding a DB transaction can
      * push it after commit with queue(). Otherwise a non-DB queue could run the job before the row exists.
+     * @param bool $editorRun An editor started this run from an entry or asset, so its job goes ahead of background work.
      */
-    public function start(Workflow $workflow, ElementInterface $element, User $actor, string $prompt = '', ?string $batchUid = null, ?int $privateOwnerId = null, bool $deferQueue = false, ?int $automationId = null): WorkflowRunRecord
+    public function start(Workflow $workflow, ElementInterface $element, User $actor, string $prompt = '', ?string $batchUid = null, ?int $privateOwnerId = null, bool $deferQueue = false, ?int $automationId = null, bool $editorRun = false): WorkflowRunRecord
     {
         $this->failStaleRuns();
         $plugin = AutofillPlugin::getInstance();
@@ -72,7 +74,7 @@ class WorkflowRunService extends Component
             ], false);
             if (!$run->save()) throw new RuntimeException('The Autofill run could not be saved.');
             $run->wasCreated = true;
-            if (!$deferQueue) $this->queue($run);
+            if (!$deferQueue) $this->queue($run, $editorRun);
             return $run;
         } finally {
             Craft::$app->getMutex()->release($lock);
@@ -102,12 +104,20 @@ class WorkflowRunService extends Component
         $this->saveRun($run);
     }
 
-    /** Pushes the generation job for a run that start() just created. Existing runs are left alone. */
-    public function queue(WorkflowRunRecord $run): void
+    /** Seconds a queue job waits before checking again on a run that another request is processing. */
+    public const LOCKED_RECHECK_SECONDS = 15;
+
+    /**
+     * Pushes the generation job for a run that start() just created. Existing runs are left alone.
+     * Editor runs use the `queuePriority` setting; bulk, automation and agent runs keep Craft's default priority.
+     * Priority only orders waiting jobs: a job a worker has already started still finishes first.
+     */
+    public function queue(WorkflowRunRecord $run, bool $editorRun = false): void
     {
         if (!$run->wasCreated || $run->status !== 'queued') return;
         try {
-            Craft::$app->getQueue()->push(new RunWorkflowJob(['runId' => (int)$run->id]));
+            $priority = $editorRun ? AutofillPlugin::getInstance()->getSettings()->getEditorQueuePriority() : null;
+            $this->pushJob((int)$run->id, $priority);
             $run->wasCreated = false;
         } catch (Throwable $error) {
             $run->status = 'failed';
@@ -115,6 +125,48 @@ class WorkflowRunService extends Component
             $this->saveRun($run);
             throw $error;
         }
+    }
+
+    /**
+     * Called by the queue job when another request (normally the editor's inline request) holds the run's lock.
+     * The job checks again later until the run finishes, so a request that dies mid-run is finished by the queue
+     * instead of waiting for the stale-run sweep. process() resumes from saved suggestions, so a run whose model
+     * response was already saved isn't requested again.
+     *
+     * @return bool Whether a follow-up job was pushed.
+     */
+    public function recheckLater(int $id, ?int $priority = null): bool
+    {
+        if (!AutofillPlugin::getInstance()->getSettings()->runEditorRunsImmediately) return false;
+        $status = WorkflowRunRecord::find()->select('status')->where(['id' => $id])->scalar();
+        if (!in_array($status, ['queued', 'running'], true)) return false;
+        $this->pushJob($id, $priority, self::LOCKED_RECHECK_SECONDS);
+        return true;
+    }
+
+    /**
+     * Processes a single editor-started run in the current web request, so the editor gets results without waiting
+     * behind other queue work. The queued job stays as the fallback. Only the run's initiator may do this, only for a
+     * run that is still queued, and never for bulk or automation runs.
+     */
+    public function processInline(int $id, User $actor): WorkflowRunRecord
+    {
+        if (!AutofillPlugin::getInstance()->getSettings()->runEditorRunsImmediately) {
+            throw new RuntimeException('Immediate runs are turned off. The Craft queue will process this run.');
+        }
+        $run = WorkflowRunRecord::findOne($id);
+        if (!$run || (int)$run->initiatorId !== (int)$actor->id) throw new RuntimeException('Only the person who started this run can process it.');
+        if ($run->batchUid !== null || $run->automationId !== null) throw new RuntimeException('Bulk and automation runs are processed by the Craft queue.');
+        if ($run->status !== 'queued') return $run;
+        $this->process($id);
+        return WorkflowRunRecord::findOne($id) ?? $run;
+    }
+
+    /** One place to push generation jobs, so first runs and lock re-checks share the same queue settings. */
+    private function pushJob(int $runId, ?int $priority = null, ?int $delay = null): void
+    {
+        // Craft's helper falls back to a plain push on queue drivers that don't support priority or delay.
+        Queue::push(new RunWorkflowJob(['runId' => $runId, 'priority' => $priority]), $priority, $delay ?: null);
     }
 
     /**
@@ -171,7 +223,7 @@ class WorkflowRunService extends Component
 
     public function nextForReview(WorkflowRunRecord $run, User $actor): ?WorkflowRunRecord
     {
-        $query = WorkflowRunRecord::find()->where(['status' => 'ready'])
+        $query = WorkflowRunRecord::find()->where(['status' => 'ready', 'reviewSeenAt' => null])
             ->andWhere(['not', ['id' => $run->id]])->orderBy(['id' => SORT_ASC]);
         if ($run->batchUid) $query->orderBy([new \yii\db\Expression('CASE WHEN [[batchUid]] = :batch THEN 0 ELSE 1 END', [':batch' => $run->batchUid]), 'id' => SORT_ASC]);
         foreach ($query->each() as $candidate) {
@@ -182,31 +234,58 @@ class WorkflowRunService extends Component
 
     /**
      * Counts stop at NOTIFICATION_COUNT_CAP so a large batch doesn't make every CP page check every run.
-     * @return array{count:int,capped:bool,label:string,latestId:int}
+     * reviewUrl reopens the newest actionable run on its entry or asset, for editors without the Autofill section.
+     * @return array{count:int,capped:bool,label:string,latestId:int,reviewUrl:?string}
      */
     public function notificationState(User $actor): array
     {
-        $empty = ['count' => 0, 'capped' => false, 'label' => '', 'latestId' => 0];
+        $empty = ['count' => 0, 'capped' => false, 'label' => '', 'latestId' => 0, 'reviewUrl' => null];
         if (!Craft::$app->getDb()->tableExists(WorkflowRunRecord::tableName())) return $empty;
         $access = AutofillPlugin::getInstance()->getWorkflowAccess();
-        // Only reviewers can act on a run, so skip the scan entirely for everyone else.
-        if (!$access->can($actor, 'review')) return $empty;
+        // Only people who can review a run (own runs: Run or Review) can act on it, so skip the scan for everyone else.
+        if (!$access->can($actor, 'review') && !$access->can($actor, 'run')) return $empty;
         $count = 0;
         $latestId = 0;
-        $query = WorkflowRunRecord::find()->where(['status' => 'ready'])->orderBy(['id' => SORT_DESC]);
+        $latest = null;
+        // Runs whose review was opened and closed stay reviewable on their entry, but no longer notify.
+        $query = WorkflowRunRecord::find()->where(['status' => 'ready', 'reviewSeenAt' => null])->orderBy(['id' => SORT_DESC]);
         if (!$actor->admin) {
             $audience = ['or', ['initiatorId' => $actor->id], ['privateOwnerId' => $actor->id]];
             if ($access->can($actor, 'reviewOthers')) $audience[] = ['visibility' => 'public'];
             $query->andWhere($audience);
         }
+        /** @var WorkflowRunRecord $run */
         foreach ($query->each(25) as $run) {
             if (!$this->isActionable($run, $actor)) continue;
+            if ((int)$run->id > $latestId) $latest = $run;
             $latestId = max($latestId, (int)$run->id);
             if (++$count >= self::NOTIFICATION_COUNT_CAP) break;
         }
         $capped = $count >= self::NOTIFICATION_COUNT_CAP;
         $label = $count === 0 ? '' : ($capped ? self::NOTIFICATION_COUNT_CAP . '+' : (string)$count);
-        return compact('count', 'capped', 'label', 'latestId');
+        $reviewUrl = $latest !== null ? $this->entryReviewUrl($latest) : null;
+        return compact('count', 'capped', 'label', 'latestId', 'reviewUrl');
+    }
+
+    /**
+     * Where this person reviews a run: the inbox for Autofill section users, otherwise the run's entry or asset,
+     * which opens the review automatically.
+     */
+    public function reviewUrl(WorkflowRunRecord $run, User $actor): ?string
+    {
+        return AutofillPlugin::getInstance()->getWorkflowAccess()->canAccessSection($actor)
+            ? \craft\helpers\UrlHelper::cpUrl('autofill/inbox/' . $run->id)
+            : $this->entryReviewUrl($run);
+    }
+
+    private function entryReviewUrl(WorkflowRunRecord $run): ?string
+    {
+        try {
+            $editUrl = $this->element($run)->getCpEditUrl();
+            return $editUrl ? \craft\helpers\UrlHelper::urlWithParams($editUrl, ['autofillRun' => (int)$run->id]) : null;
+        } catch (Throwable) {
+            return null;
+        }
     }
 
     public function isActionable(WorkflowRunRecord $run, User $actor): bool
@@ -250,7 +329,7 @@ class WorkflowRunService extends Component
         }
         try {
             // Push only after commit: a Redis/SQS worker could otherwise run before the new row is visible.
-            $this->queue($replacement);
+            $this->queue($replacement, editorRun: true);
             return $replacement;
         } finally {
             Craft::$app->getMutex()->release($lock);
@@ -280,13 +359,14 @@ class WorkflowRunService extends Component
             (Craft::$app->getElements()->canSave($this->element($run), $actor) && (((int)$run->initiatorId === (int)$actor->id || $this->isPrivateOwner($run, $actor)) ? $access->can($actor, 'run') : ($access->can($actor, 'review') && $access->can($actor, 'reviewOthers')))));
     }
 
-    public function process(int $id): void
+    /** @return bool False only when another request holds the run's lock; true when this call handled it. */
+    public function process(int $id): bool
     {
         $lock = 'autofill:process:' . $id;
-        if (!Craft::$app->getMutex()->acquire($lock, 0)) return;
+        if (!Craft::$app->getMutex()->acquire($lock, 0)) return false;
         try {
             $run = WorkflowRunRecord::findOne($id);
-            if (!$run || !in_array($run->status, ['queued', 'running'], true)) return;
+            if (!$run || !in_array($run->status, ['queued', 'running'], true)) return true;
             $run->status = 'running';
             $this->saveRun($run);
             try {
@@ -356,6 +436,7 @@ class WorkflowRunService extends Component
                 $this->saveRun($run);
                 Craft::error('Autofill run ' . $id . ': ' . $error->getMessage(), __METHOD__);
             }
+            return true;
         } finally {
             Craft::$app->getMutex()->release($lock);
         }
@@ -373,9 +454,12 @@ class WorkflowRunService extends Component
         $access = AutofillPlugin::getInstance()->getWorkflowAccess();
         if (!$actor->admin) {
             $own = (int)$run->initiatorId === (int)$actor->id || $this->isPrivateOwner($run, $actor);
+            // Own runs: anyone who can run, review or view workflows. Others' shared runs: reviewers of
+            // others' results. Run and review permissions work without access to the Autofill section.
             $canViewRun = $own
-                ? $access->can($actor, 'view')
-                : $run->visibility === 'public' && $access->can($actor, 'viewOthers') && $access->can($actor, 'reviewOthers');
+                ? $access->can($actor, 'run') || $access->can($actor, 'review') || $access->can($actor, 'view')
+                : $run->visibility === 'public' && $access->can($actor, 'reviewOthers')
+                    && ($access->can($actor, 'review') || $access->can($actor, 'viewOthers'));
             if (!$canViewRun) return false;
         }
         try {
@@ -445,7 +529,7 @@ class WorkflowRunService extends Component
         $stale = $this->staleness($run, $workflow, $element);
         $visibleUids = array_column($suggestions, 'targetFieldUid');
         $currentWorkflow = AutofillPlugin::getInstance()->getWorkflowService()->getById((int)$run->workflowId);
-        $canRegenerate = $currentWorkflow !== null && !$currentWorkflow->archived && $access->canView($currentWorkflow, $actor) && $access->can($actor, 'run');
+        $canRegenerate = $currentWorkflow !== null && !$currentWorkflow->archived && $access->isSharedWith($currentWorkflow, $actor) && $access->can($actor, 'run');
 
         $stale['outputs'] = array_values(array_intersect($stale['outputs'], $visibleUids));
         return [
@@ -459,6 +543,27 @@ class WorkflowRunService extends Component
             'canRegenerate' => $canRegenerate && $this->canManage($run, $actor) && in_array($run->status, ['ready', 'failed'], true),
             'canReview' => $this->canReview($run, $actor, $element),
         ];
+    }
+
+    /**
+     * Marks a ready run as seen once someone who can review it has opened and closed its review. The run keeps its
+     * pending fields and stays reviewable on the entry or asset, but leaves the inbox, the badge and notifications.
+     * Only the first close is recorded.
+     */
+    public function markSeen(int $runId, User $actor): WorkflowRunRecord
+    {
+        $run = WorkflowRunRecord::findOne($runId);
+        if (!$run || !$this->canView($run, $actor)) throw new RuntimeException('This Autofill run is unavailable.');
+        if (!$this->payload($run, $actor)['canReview']) throw new RuntimeException('You do not have permission to review these results.');
+        if ($run->status === 'ready' && $run->reviewSeenAt === null) {
+            // Compare and set in SQL: another reviewer may have closed it since we loaded the run.
+            WorkflowRunRecord::updateAll(
+                ['reviewSeenAt' => \craft\helpers\Db::prepareDateForDb(new \DateTimeImmutable())],
+                ['id' => $run->id, 'status' => 'ready', 'reviewSeenAt' => null],
+            );
+            $run->refresh();
+        }
+        return $run;
     }
 
     public function decide(int $runId, int $index, User $actor, bool $accept, array $correction = []): array
@@ -575,8 +680,10 @@ class WorkflowRunService extends Component
     private function canReview(WorkflowRunRecord $run, User $actor, ElementInterface $element): bool
     {
         $access = AutofillPlugin::getInstance()->getWorkflowAccess();
-        return Craft::$app->getElements()->canSave($element, $actor) && $access->can($actor, 'review') &&
-            ((int)$run->initiatorId === (int)$actor->id || $this->isPrivateOwner($run, $actor) || $access->can($actor, 'reviewOthers'));
+        $own = (int)$run->initiatorId === (int)$actor->id || $this->isPrivateOwner($run, $actor);
+        return Craft::$app->getElements()->canSave($element, $actor) && ($own
+            ? ($access->can($actor, 'run') || $access->can($actor, 'review'))
+            : ($access->can($actor, 'review') && $access->can($actor, 'reviewOthers')));
     }
 
     private function markUnchanged(array &$suggestions, Workflow $workflow, ElementInterface $element, User $actor): bool

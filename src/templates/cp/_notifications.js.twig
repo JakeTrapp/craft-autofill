@@ -9,9 +9,25 @@
             const state = await window.AutofillInputRuntime.postJson('autofill/workflow-run/notifications', {}, 'Could not check Autofill notifications.');
             let previous = null;
             try { previous = JSON.parse(sessionStorage.getItem(key)); } catch (_) {}
-            if (previous && state.latestId > previous.latestId) Craft.cp.displayNotice('Autofill results are ready to review.');
+            if (previous && state.latestId > previous.latestId) {
+                {% if hasSection ?? true %}
+                Craft.cp.displayNotice('Autofill results are ready to review.');
+                {% else %}
+                // Editors without the Autofill section have no inbox: link straight to the entry, which opens the review.
+                const settings = {};
+                if (state.reviewUrl) {
+                    const link = document.createElement('a');
+                    link.href = state.reviewUrl;
+                    link.className = 'go';
+                    link.textContent = 'Open review';
+                    link.dataset.autofillReviewLink = '';
+                    settings.details = link;
+                }
+                Craft.cp.displayNotice('Autofill results are ready to review.', settings);
+                {% endif %}
+            }
             sessionStorage.setItem(key, JSON.stringify({ latestId: Math.max(state.latestId, previous?.latestId || 0) }));
-            {% if isPro %}
+            {% if isPro and (hasSection ?? true) %}
             const link = document.querySelector('#nav-autofill > a');
             if (!link) return;
             let badge = link.querySelector('.sidebar-action__badge');
