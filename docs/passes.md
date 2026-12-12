@@ -16,3 +16,10 @@
   - Test mode and the Built Prompt Preview label. ✔
   - CHANGELOG "Unreleased" entry. ✔ No version bump.
 - Final checks on the committed code: integration 172/1552 OK (one unexplained failure in 6 runs, see the review note), browser 25/25, PHPUnit 117 OK, PHPStan and ECS unchanged.
+
+## 2026-12-12 Present (Codex, turn 3)
+
+- Prepared the concise handoff and six visually inspected comparison screenshots; recaptured phone/desktop after views from the private HTTPS branch preview.
+- Shared JTDevelop preview reached Craft's pending-update screen. Kept its database unchanged and served the existing fixture-only testbench at the task URL instead; loaded template/runtime hashes match this branch. Exercised generation, auto-open review, narrow/phone layout, Tab order, X dismissal focus and live-region text through that URL.
+- PHPUnit: 117/142506, one existing deprecation. Integration: first fresh run failed `testPublishingByPostDateFiresGoesLiveOnce` (172/1539); a fresh retry passed 172/1552. Browser: stopped the stale-fixture attempt, then passed all 25 tests on a fresh fixture. PHPStan/ECS remain at documented main baselines (56 / 51); no PHP source changes under src.
+- No source edits during presentation. Preview and disposable database remain running; cleanup is in the review note.

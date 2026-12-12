@@ -1,36 +1,51 @@
 # Field run controls: state button, refresh and X (issue #3)
 
 ## Summary
-The Autofill field on entries and assets now has one compact control row that never spills into the sidebar: the main button shows the run state, Regenerate is a refresh icon attached to it, and Dismiss run is an X beside it, built to WCAG 2.2 AA.
+Autofill’s state, refresh and dismiss controls now fit inside narrow entry fields.
 
 ## Changed
-- One row: the button reads Autofill → Queued… → Generating… → Review results (blue, with a count) → Try again on failure; a refresh segment sits on the ready button and an X dismisses any open run. At a 240px field the label shortens with an ellipsis; refresh and X stay visible. Fixes Rob's report in issue #3.
-- The instructions box has a visible "Additional instructions" label. The only extra text line is now a failed run's error (long errors behind Details), the background-saved warning, or a permission note. A completed run shows "N fields applied" with a green check beside the button.
-- Screen readers hear each state change through one persistent live region; the busy button stays focusable (aria-disabled) and focus returns to the main button when refresh or X disappears. Test mode's "Built Prompt Preview" label is now tied to its box.
+- One state button, attached refresh icon and X replace the overflowing text buttons.
+- Additional instructions stays visible with a label; long errors expand through Details.
+- Busy controls retain keyboard focus, with live status announcements.
 
 ## Risks
-- In the field, Regenerate now appears only for ready results (as in the mockup). A failed run retries with the main "Try again" button, which starts a fresh run with the current instructions, as the old main button did; the old separate Regenerate on failed runs is gone. The sidebar launcher keeps its Regenerate on failed runs.
-- Accessible name for ready is "Review results, N pending, for {workflow}" rather than "Review N results for {workflow}": axe's label-in-name rule (WCAG 2.5.3) needs the visible text "Review results" plus the badge number in that order.
-- The instructions box is now 3 rows tall (was 5), to match the mockup's tight spacing. It still resizes.
-- `/docs/` is gitignored on main since 7593cf1, so this note and the screenshots are force-added on the task branch. Drop `docs/` when merging if it should stay out of the repository.
-- The integration suite failed once (172 tests, 1539 assertions, 1 failure) in one of six runs on this branch and passed the other five, including four reruns in a row and the final run. The failing run's output was cut to its summary line, so the test name wasn't captured. This change touches no PHP that the suite exercises, so I think it's a timing flake (the suite has wall-clock queue timing checks), but that is not proven.
+- Preview uses fixture responses; integration has an intermittent publication test failure, and whole-page axe flags Craft controls outside this field.
+- Announcements were checked through the persistent live region; no screen reader was run.
 
 ## Verify
-- [ ] Open an entry with an Autofill field in a narrow (25%) layout column and click Autofill: the button spins "Queued…"/"Generating…", then turns blue "Review results 1" with a refresh icon and an X, all inside the field.
-- [ ] Press Tab from the button: focus goes button → refresh → X with a visible ring; press Enter on X, and focus lands back on the Autofill button.
-- [ ] Compare `docs/reviews/field-run-controls/before-ready-240.png` with `after-ready-240.png`.
+- [ ] Open Editorial assist and choose Autofill → review opens automatically; close it → blue Review results, count, refresh and X.
+- [ ] Use a 390px phone viewport → controls stay on one row; compare the 240px field screenshots for the narrower case.
+- [ ] Tab through Review results → refresh → X, then press Enter → the run dismisses and focus returns to Autofill.
 
 ## Preview
-No Tailscale preview was started this turn. The isolated testbench used for the checks runs locally on the devbox at http://127.0.0.1:4611/admin (fixture provider, sign in with the browser fixture admin from `/tmp/af-frc/fixture.json`). Containers: `af-frc-web`, `af-frc-db`, network `af-frc-net`; remove them with `docker rm -f af-frc-web af-frc-db && docker network rm af-frc-net` when the task is done. Screenshots of every state are in `docs/reviews/field-run-controls/`: `after-<state>-240.png`, `-640.png`, `-desktop.png` (1280) and `-phone.png` (390) for idle, queued, running, ready, failed, completed and background-saved; `before-<state>-{240,desktop,phone}.png` for idle, queued, ready and failed on the base code.
+[Open the fixture entry at Editorial assist](https://devbox.tail9f2cf6.ts.net:9604/admin/entries/autofillFixtures1c78648/280-1#fields-editorialAssistmxkl4ejp-field). Sign in with disposable testbench credentials: `autofill-browser-admin` / `autofill-browser-test-password`.
+
+This is a running Craft testbench loading `agent/field-run-controls` directly, using its fixture provider and isolated `af-frc-db` database. The shared JTDevelop preview stopped at “Complete the Update”; its database was left alone. The private preview uses port 4604 / HTTPS 9604 and is left running.
+
+| View | Before | After |
+| --- | --- | --- |
+| Phone, 390px | [Before](field-run-controls/before-ready-phone.png) | [After](field-run-controls/after-ready-phone.png) |
+| Desktop, 1280px | [Before](field-run-controls/before-ready-desktop.png) | [After](field-run-controls/after-ready-desktop.png) |
+| Field, 240px | [Before](field-run-controls/before-ready-240.png) | [After](field-run-controls/after-ready-240.png) |
+
+All six presentation images were opened and visually checked. The phone/desktop after images were recaptured from this private preview. All seven states at 240px and 640px, plus phone/desktop views, remain committed in this directory.
 
 ## Tests
-Run on 2026-12-12 against an isolated MySQL 8.4 + PHP 8.4 container testbench (DDEV isn't installed on the devbox). Fixture provider only; no real AI calls.
+Presentation pass, 2026-12-12. No source changes; no real AI providers called. DDEV is unavailable; checks use the existing isolated Docker testbench.
 
-- `vendor/bin/phpunit` (in `jtdevelop-devbox-php:local`): 117 tests, 142506 assertions, OK, 1 existing deprecation. Same as main.
-- `vendor/bin/codecept run integration --skip-group live` on a freshly created `db_test`: OK, 172 tests, 1552 assertions, in 5 of 6 runs, including the final run on the committed code. The one failing run is described under Risks. Main gave the same 172/1552 before the change.
-- `npx playwright test` (all of `tests/browser`, fresh `db_test`, Craft served by `php -S` in a container on port 4611): 25 passed on the final code. That's the 20 existing tests plus 5 new ones in `tests/browser/field-run-controls.spec.ts`.
-- `phpstan analyse`: 56 errors, same as main. `ecs check`: 51 fixable, same as main. No PHP source changed.
-- `git diff --check`: clean.
+- `docker run --rm --user 1000:1000 -v /home/jake-trapp/code/.worktrees/autofill--field-run-controls:/app:ro -w /app jtdevelop-devbox-php:local php vendor/bin/phpunit --do-not-cache-result`: 117 tests, 142506 assertions; one existing deprecation.
+- `/tmp/af-frc/tb php bin/create-test-database.php && /tmp/af-frc/tb php vendor/bin/codecept run integration --skip-group live`: Fresh retry passed: 172 tests, 1552 assertions. Prior fresh run failed testPublishingByPostDateFiresGoesLiveOnce (172 tests, 1539 assertions); retained in history.
+- `bash /tmp/af-frc/prepare.sh && bash /tmp/af-frc/start.sh && AUTOFILL_BROWSER_FIXTURE=/tmp/af-frc/fixture.json npx playwright test --config=/tmp/af-frc/playwright.config.ts`: Fresh fixture: all 25 passed in 4.2m, including states, axe, focus, reduced motion, test mode, sidebar and background saves. Earlier stale-fixture run was stopped after two failures.
+- `docker run --rm --user 1000:1000 -v /home/jake-trapp/code/.worktrees/autofill--field-run-controls:/app:ro -w /app jtdevelop-devbox-php:local php vendor/bin/phpstan analyse --no-progress`: Exit 1: 56 errors, matching the documented main baseline; PHP source under src is unchanged.
+- `docker run --rm --user 1000:1000 -v /home/jake-trapp/code/.worktrees/autofill--field-run-controls:/app:ro -w /app jtdevelop-devbox-php:local php vendor/bin/ecs check --no-progress-bar`: Exit 1: 51 fixable errors, matching the documented main baseline.
+- `node /tmp/af-frc/present.mjs`: Passed through private HTTPS URL: fixture generation, automatic review, ready refresh/X, no row overflow at 1280/390, Tab order, X dismissal focus and live-region text. Captured current after screenshots.
+- `docker exec preview-autofill--field-run-controls sha256sum /app/src/templates/fields/autofill/input.twig /app/src/templates/fields/autofill/assets/input/runtime.js.twig`: Loaded template/runtime hashes match the worktree: 7b44b6da… and 9268b6d7….
+
+Verification history: the first browser attempt reused old fixture data and failed the expected review count and asset flow; it was stopped, then all 25 tests passed after a fresh database and fixture seed. The first fresh integration run failed `AutomationTest::testPublishingByPostDateFiresGoesLiveOnce` at line 1029 (expected one pending entry, received three); a fresh retry passed. This is consistent with the previously recorded intermittent 172-test/1539-assertion failure, but its cause is not established. PHP under `src` is identical to main. The implementation pass had five passing integration runs and one unexplained failure; the prior review also passed integration and PHPUnit with no actionable findings.
+
+The ready button's accessible name is “Review results, N pending, for {workflow}” to preserve its visible text order for axe's label-in-name rule. Failed runs retry from the main button; refresh is attached only to ready results. Sidebar regeneration is retained and browser-tested. The instructions textarea uses three rows and remains resizable.
+
+Preview operations: this fallback uses the existing task URL with container `preview-autofill--field-run-controls`, a same-named tmux log session, and `/tmp/af-frc/runtime`. Restart the fallback with `bash /tmp/af-frc/start-preview.sh`; retain the HTTPS proxy to `127.0.0.1:4604`. The standard hub recipe uses the shared JTDevelop site and would return to its pending-update screen. Cleanup after review: `tailscale serve --https=9604 off`, stop the named tmux session, then `docker rm -f preview-autofill--field-run-controls af-frc-web af-frc-db` and `docker network rm af-frc-net`. No cleanup has been run.
 
 ### WCAG 2.2 AA checklist (how each item was checked)
 
