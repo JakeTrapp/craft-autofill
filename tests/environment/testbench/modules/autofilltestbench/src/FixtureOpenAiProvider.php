@@ -35,6 +35,10 @@ final class FixtureOpenAiProvider implements AiProviderInterface
             throw new RuntimeException('The fixture provider received malformed generation rows.');
         }
 
+        if (str_contains($prompt, 'AUTOFILL_FAILED_RUN_FIXTURE')) {
+            throw new RuntimeException('The fixture provider did not respond in time. This deliberately long message checks that a failed run keeps its full error available behind a Details disclosure instead of stretching the field.');
+        }
+
         if (str_contains($prompt, 'AUTOFILL_EDGE_REVIEW_FIXTURE')) {
             return ['output_text' => json_encode(['suggestions' => [
                 ['fieldName' => 'Browser generated summary', 'value' => ['unexpected' => 'A text field cannot store this object']],
