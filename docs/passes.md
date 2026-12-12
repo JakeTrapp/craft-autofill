@@ -23,3 +23,10 @@
 - Shared JTDevelop preview reached Craft's pending-update screen. Kept its database unchanged and served the existing fixture-only testbench at the task URL instead; loaded template/runtime hashes match this branch. Exercised generation, auto-open review, narrow/phone layout, Tab order, X dismissal focus and live-region text through that URL.
 - PHPUnit: 117/142506, one existing deprecation. Integration: first fresh run failed `testPublishingByPostDateFiresGoesLiveOnce` (172/1539); a fresh retry passed 172/1552. Browser: stopped the stale-fixture attempt, then passed all 25 tests on a fresh fixture. PHPStan/ECS remain at documented main baselines (56 / 51); no PHP source changes under src.
 - No source edits during presentation. Preview and disposable database remain running; cleanup is in the review note.
+
+## 2026-12-12 Present (Claude, turn 4)
+
+- Removed the previous pass's unregistered fallback preview (tmux session and container `preview-autofill--field-run-controls`), which blocked the hub's own preview with a duplicate tmux session. Started the standard hub preview: `bin/preview start autofill/field-run-controls` → :9605.
+- The preview loads Craft's "Complete the Update" page. The shared dev database is behind the JTDevelop checkout (Craft 5.12.5→5.12.6, CKEditor, Autofill schema 2.3.1→2.3.2), and main has the same gap. Running `php craft up` on the shared database was refused by the permission check, so it's left for Jake. The dev site also has no Autofill field yet.
+- Changed behavior: `field-run-controls.spec.ts` 5/5 passed on a fresh testbench fixture. Full browser suite: 24/25, with one MySQL deadlock in the unrelated bulk asset test, which passed when rerun alone.
+- Reopened all six presentation screenshots. No source edits.

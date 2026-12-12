@@ -1,26 +1,27 @@
 # Field run controls: state button, refresh and X (issue #3)
 
 ## Summary
-Autofill’s state, refresh and dismiss controls now fit inside narrow entry fields.
+Autofill's in-entry field now shows one state button with an attached refresh icon and an X, all kept on one row inside narrow fields (issue #3).
 
 ## Changed
-- One state button, attached refresh icon and X replace the overflowing text buttons.
-- Additional instructions stays visible with a label; long errors expand through Details.
-- Busy controls retain keyboard focus, with live status announcements.
+- "Review results", "Regenerate" and "Dismiss run" are now one blue Review results button with a count, an attached refresh icon and an X. The row never spills into the sidebar.
+- "Additional instructions" now has a visible label, and long errors expand through Details.
+- Busy buttons keep keyboard focus, and every state change is read out through one live status line.
 
 ## Risks
-- Preview uses fixture responses; integration has an intermittent publication test failure, and whole-page axe flags Craft controls outside this field.
-- Announcements were checked through the persistent live region; no screen reader was run.
+- **Preview blocked:** the hub preview (`https://devbox.tail9f2cf6.ts.net:9605/`, standard recipe on the shared JTDevelop dev database) shows Craft's "Complete the Update" screen. The dev database is still on Craft 5.12.5 / CKEditor 5.11.0 / Autofill schema 2.3.1, but the JTDevelop checkout needs 5.12.6 / 5.11.2 / 2.3.2. Main needs the same update; this branch only changes two templates. I was not permitted to run `php craft up` on the shared database. To clear it: `docker exec preview-autofill--field-run-controls php craft up --interactive=0`.
+- The JTDevelop dev site has no Autofill field on any entry type, so the field can only be seen there after one is added. The isolated testbench (fixture provider) is where the changed flow was exercised.
+- Announcements were checked by inspecting the live region; no screen reader was run. The whole-page axe scan flags Craft's own controls outside this field.
 
 ## Verify
-- [ ] Open Editorial assist and choose Autofill → review opens automatically; close it → blue Review results, count, refresh and X.
-- [ ] Use a 390px phone viewport → controls stay on one row; compare the 240px field screenshots for the narrower case.
-- [ ] Tab through Review results → refresh → X, then press Enter → the run dismisses and focus returns to Autofill.
+- [ ] Compare `after-ready-240.png` with `before-ready-240.png` → at a 240px field, the label truncates ("Review re…") while the badge, refresh and X stay visible. Before, "Regenerate" and "Dismiss run" were cut off.
+- [ ] Phone (390px) after screenshot → Additional instructions label, blue Review results with a 1 badge, refresh and X all sit on one row.
+- [ ] Once the dev site is updated: add an Autofill field to an entry type, open an entry, choose Autofill, then close the review → you see blue Review results, refresh and X; press X → the run is dismissed and focus returns to the Autofill button.
 
 ## Preview
-[Open the fixture entry at Editorial assist](https://devbox.tail9f2cf6.ts.net:9604/admin/entries/autofillFixtures1c78648/280-1#fields-editorialAssistmxkl4ejp-field). Sign in with disposable testbench credentials: `autofill-browser-admin` / `autofill-browser-test-password`.
+Hub preview: [/admin/autofill](https://devbox.tail9f2cf6.ts.net:9605/admin/autofill) (port 9605, running this branch's worktree). It is currently blocked by the dev site's pending update (see Risks). Stop it with `bin/preview stop autofill/field-run-controls`.
 
-This is a running Craft testbench loading `agent/field-run-controls` directly, using its fixture provider and isolated `af-frc-db` database. The shared JTDevelop preview stopped at “Complete the Update”; its database was left alone. The private preview uses port 4604 / HTTPS 9604 and is left running.
+The fallback fixture preview from the previous pass (port 9604, not registered with the hub) clashed with the hub's tmux session name, so I removed it. The isolated testbench (`af-frc-web` on 127.0.0.1:4611, `af-frc-db`) is still running for tests. Clean it up with `docker rm -f af-frc-web af-frc-db && docker network rm af-frc-net`.
 
 | View | Before | After |
 | --- | --- | --- |
@@ -28,9 +29,16 @@ This is a running Craft testbench loading `agent/field-run-controls` directly, u
 | Desktop, 1280px | [Before](field-run-controls/before-ready-desktop.png) | [After](field-run-controls/after-ready-desktop.png) |
 | Field, 240px | [Before](field-run-controls/before-ready-240.png) | [After](field-run-controls/after-ready-240.png) |
 
-All six presentation images were opened and visually checked. The phone/desktop after images were recaptured from this private preview. All seven states at 240px and 640px, plus phone/desktop views, remain committed in this directory.
+All six images were opened and checked in this pass. Every state (idle, queued, running, ready, failed, completed, background-saved) at 240px, 640px, phone and desktop is committed in `field-run-controls/`.
 
 ## Tests
+Presentation pass 2 (Claude), 2026-12-12. No source changes and no real AI providers called.
+
+- `bash /tmp/af-frc/prepare.sh && bash /tmp/af-frc/start.sh && AUTOFILL_BROWSER_FIXTURE=/tmp/af-frc/fixture.json npx playwright test --config=/tmp/af-frc/playwright.config.ts tests/browser/field-run-controls.spec.ts`: 5/5 passed in 1.5m. Covers every row state on desktop and phone, the 240/640/320 widths, keyboard focus, live-region text, axe on the field, reduced motion and test mode.
+- Same config, full suite on a fresh fixture: 24 passed. 1 failed: `workflow.spec.ts:457` bulk asset generation, on a MySQL deadlock (1213) in the stale-run sweep, which is code this branch doesn't touch. Rerun alone on a fresh fixture: passed.
+- `bin/preview start autofill/field-run-controls`: up on :9605 at 7cee027. `/admin/login` returns Craft's "Complete the Update" page (pending dev database migrations, see Risks).
+
+Earlier pass (Codex, turn 3):
 Presentation pass, 2026-12-12. No source changes; no real AI providers called. DDEV is unavailable; checks use the existing isolated Docker testbench.
 
 - `docker run --rm --user 1000:1000 -v /home/jake-trapp/code/.worktrees/autofill--field-run-controls:/app:ro -w /app jtdevelop-devbox-php:local php vendor/bin/phpunit --do-not-cache-result`: 117 tests, 142506 assertions; one existing deprecation.
