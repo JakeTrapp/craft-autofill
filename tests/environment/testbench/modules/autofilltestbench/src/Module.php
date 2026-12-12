@@ -27,7 +27,8 @@ final class Module extends BaseModule
             $plugin = AutofillPlugin::getInstance();
             $plugin->getAiService()->registerProvider(new FixtureOpenAiProvider());
             $settings = $plugin->getSettings();
-            $settings->testMode = false;
+            // Browser tests can render test mode for one session with this cookie; everything else runs live mode.
+            $settings->testMode = ($_COOKIE['autofill_testbench_test_mode'] ?? '') === '1';
             $settings->modelConfigs = [[
                 'uid' => 'autofill-test-fixture',
                 'label' => 'Testbench fixture provider',

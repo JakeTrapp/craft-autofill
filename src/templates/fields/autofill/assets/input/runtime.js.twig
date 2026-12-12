@@ -94,10 +94,30 @@
         statusMessage(root, allUnchanged ? 'Suggestions already match the saved fields.' : suggestions.length ? 'No changes were applied.' : 'No suggestions were returned.');
     };
 
-    const statusMessage = (root, message) => {
+    // In-entry fields keep one persistent live region; the visible status line is not announced itself.
+    // Repeat only when asked: run polling re-renders the same state every few seconds.
+    const announce = (root, message, repeat = true) => {
+        const live = root?.querySelector?.('[data-autofill-live]');
+        if (!(live instanceof HTMLElement)) return;
+        const text = String(message || '');
+        if (live.textContent === text && text) {
+            if (!repeat) return;
+            live.textContent = '';
+            window.setTimeout(() => { live.textContent = text; }, 60);
+            return;
+        }
+        live.textContent = text;
+    };
+
+    const statusMessage = (root, message, tone = '') => {
         const node = root.querySelector('[data-autofill-run-status]');
-        if (node instanceof HTMLElement) { node.textContent = message; node.hidden = !message; }
+        if (node instanceof HTMLElement) {
+            node.textContent = message;
+            node.hidden = !message;
+            node.classList.toggle('is-error', !!message && tone === 'error');
+        }
         else if (message) window.alert(message);
+        if (message) announce(root, message);
         const compact = root.querySelector('[data-autofill-sidebar-state]');
         if (compact instanceof HTMLElement) { compact.textContent = message; compact.title = message; compact.hidden = !message; }
     };
@@ -237,7 +257,6 @@
             window.Craft?.cp?.displayNotice(`${appliedFlash} Autofill field(s) applied.`);
         }
 
-        generateButton.disabled = config.canStart === false;
         const userPrompt = () => userPromptInput instanceof HTMLTextAreaElement ? userPromptInput.value : '';
         const savedLauncherState = window.sessionStorage.getItem(launcherStateKey(config));
         if (savedLauncherState) {
@@ -248,7 +267,70 @@
                 if (responseInput instanceof HTMLTextAreaElement && typeof state.rawResponse === 'string') responseInput.value = state.rawResponse;
             } catch (_error) { /* Ignore invalid transient state. */ }
         }
-        const originalButtonLabel = generateButton.textContent;
+        // In-entry fields use the state button row; the sidebar launcher keeps its compact buttons.
+        const mainLabel = config.sidebar ? null : generateButton.querySelector('[data-autofill-label]');
+        const isRow = mainLabel instanceof HTMLElement;
+        const mainBadge = isRow ? generateButton.querySelector('[data-autofill-badge]') : null;
+        const runNote = isRow ? root.querySelector('[data-autofill-run-note]') : null;
+        const runNoteText = isRow ? root.querySelector('[data-autofill-run-note-text]') : null;
+        const statusLine = root.querySelector('[data-autofill-run-status]');
+        const workflowName = String(config.workflowName || 'Autofill workflow');
+        const originalButtonLabel = isRow ? mainLabel.textContent.trim() : generateButton.textContent;
+        // Busy row buttons stay focusable: aria-disabled plus ignored clicks, not the disabled attribute.
+        const setMainDisabled = (disabled) => {
+            if (!isRow) { generateButton.disabled = disabled; return; }
+            generateButton.disabled = false;
+            if (disabled) generateButton.setAttribute('aria-disabled', 'true');
+            else generateButton.removeAttribute('aria-disabled');
+        };
+        const mainDisabled = () => isRow ? generateButton.getAttribute('aria-disabled') === 'true' : generateButton.disabled;
+        const setMainLook = (look, label, accessibleName, badge = 0) => {
+            generateButton.dataset.autofillLook = look;
+            generateButton.classList.toggle('submit', look === 'start' || look === 'retry');
+            mainLabel.textContent = label;
+            generateButton.setAttribute('aria-label', accessibleName);
+            generateButton.title = label === originalButtonLabel ? '' : label;
+            if (mainBadge instanceof HTMLElement) { mainBadge.textContent = badge ? String(badge) : ''; mainBadge.hidden = !badge; }
+        };
+        const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
+        const clearStatusLine = () => {
+            if (!(statusLine instanceof HTMLElement)) return;
+            statusLine.replaceChildren();
+            statusLine.classList.remove('is-error');
+            statusLine.hidden = true;
+        };
+        const showRunNote = (text, success) => {
+            if (!(runNote instanceof HTMLElement) || !(runNoteText instanceof HTMLElement)) return;
+            runNoteText.textContent = text;
+            runNote.title = text;
+            runNote.classList.toggle('is-success', !!success);
+            runNote.hidden = !text;
+        };
+        // A failed run shows one short line; a long error stays available behind Details.
+        const showFailure = (error) => {
+            const message = String(error || 'Autofill failed.').trim();
+            announceState(`Autofill failed. ${message}`);
+            if (!(statusLine instanceof HTMLElement)) return;
+            clearStatusLine();
+            statusLine.classList.add('is-error');
+            const firstSentence = (message.match(/^.+?[.!?](?=\s|$)/) || [message])[0];
+            const isLong = message.length > 120 || firstSentence !== message;
+            statusLine.append(isLong ? (firstSentence.length <= 120 ? firstSentence : 'Autofill failed.') : message);
+            if (isLong) {
+                const details = document.createElement('details');
+                const summary = document.createElement('summary');
+                summary.textContent = 'Details';
+                const full = document.createElement('p');
+                full.textContent = message;
+                details.append(summary, full);
+                statusLine.append(' ', details);
+            }
+            statusLine.hidden = false;
+        };
+        // State changes are announced once the launcher has loaded its saved run; the initial state is not.
+        let announceChanges = isTestMode || !Number(config.elementId);
+        const announceState = (message) => { if (announceChanges) announce(root, message, false); };
+        setMainDisabled(config.canStart === false);
         let currentRun = null;
         let pollTimer = null;
         // Open the review as soon as the run is ready: set by the inbox handoff,
@@ -266,7 +348,7 @@
         };
         const checkRunStatus = async (run, delay = 2000) => {
             if (!root.isConnected || currentRun !== run) return;
-            generateButton.disabled = true;
+            setMainDisabled(true);
             try {
                 const data = await requestRun(config.runStatusActionUrl, { runId: run.id });
                 if (root.isConnected && currentRun === run) updateRun(data.run, true);
@@ -277,10 +359,13 @@
                     scheduleStatusCheck(run, Math.min(delay * 2, 15000));
                     return;
                 }
-                statusMessage(root, error.message);
-                generateButton.textContent = 'Check status';
-                generateButton.removeAttribute('aria-label');
-                generateButton.disabled = false;
+                statusMessage(root, error.message, 'error');
+                if (isRow) setMainLook('start', 'Check status', `Check status for ${workflowName}`);
+                else {
+                    generateButton.textContent = 'Check status';
+                    generateButton.removeAttribute('aria-label');
+                }
+                setMainDisabled(false);
             }
         };
         const consumeReviewLink = (run) => {
@@ -314,17 +399,35 @@
             // The open request lasts only until this run stops waiting.
             const openReview = autoOpenReview && !waiting;
             if (openReview) autoOpenReview = false;
-            generateButton.disabled = !!waiting || ((!!config.selectedRunId || config.canStart === false) && run?.status !== 'ready');
+            setMainDisabled(!!waiting || ((!!config.selectedRunId || config.canStart === false) && run?.status !== 'ready'));
             const regenerate = root.querySelector('[data-autofill-regenerate]');
             const cancel = root.querySelector('[data-autofill-cancel]');
-            if (regenerate) regenerate.hidden = !run?.canRegenerate;
+            const focused = document.activeElement;
+            // The row attaches refresh only to ready results; a failed run retries from the main button.
+            if (regenerate) regenerate.hidden = isRow ? !(run?.status === 'ready' && run?.canRegenerate) : !run?.canRegenerate;
             if (cancel) cancel.hidden = !run?.canCancel;
-            generateButton.textContent = waiting ? 'Running…' : run?.status === 'ready' ? (config.sidebar ? 'Review' : 'Review results') : originalButtonLabel;
-            if (config.sidebar) {
-                generateButton.classList.toggle('submit', run?.status === 'ready');
-                generateButton.setAttribute('aria-label', `${generateButton.textContent} ${config.workflowName}`);
+            if (isRow && focused instanceof HTMLElement && [regenerate, cancel].some(button => button?.hidden && button.contains(focused))) {
+                generateButton.focus();
             }
-            if (waiting) statusMessage(root, run.status === 'queued' ? 'Waiting for the Craft queue…' : 'Generating results…');
+            const pendingCount = (run?.suggestions || []).filter(item => item.state === 'pending' && item.canApply !== false).length;
+            if (isRow) {
+                if (waiting) setMainLook('busy', run.status === 'queued' ? 'Queued…' : 'Generating…', run.status === 'queued' ? `Queued, waiting to generate results for ${workflowName}` : `Generating results for ${workflowName}`);
+                else if (run?.status === 'ready') setMainLook('review', 'Review results', pendingCount ? `Review results, ${pendingCount} pending, for ${workflowName}` : `Review results for ${workflowName}`, pendingCount);
+                else if (run?.status === 'failed') setMainLook('retry', 'Try again', `Try again for ${workflowName}`);
+                else setMainLook('start', originalButtonLabel, `${originalButtonLabel} for ${workflowName}`);
+                showRunNote('', false);
+                if (run) clearStatusLine();
+            } else {
+                generateButton.textContent = waiting ? 'Running…' : run?.status === 'ready' ? (config.sidebar ? 'Review' : 'Review results') : originalButtonLabel;
+                if (config.sidebar) {
+                    generateButton.classList.toggle('submit', run?.status === 'ready');
+                    generateButton.setAttribute('aria-label', `${generateButton.textContent} ${config.workflowName}`);
+                }
+            }
+            if (waiting) {
+                if (isRow) announceState(run.status === 'queued' ? 'Waiting for the Craft queue' : 'Generating results');
+                else statusMessage(root, run.status === 'queued' ? 'Waiting for the Craft queue…' : 'Generating results…');
+            }
             if (!run) return;
             const applied = (run.suggestions || []).filter(item => item.state === 'applied').length;
             const automaticApplied = (run.suggestions || []).filter(item => item.state === 'applied' && item.applicationMode === 'automatic').length;
@@ -353,16 +456,24 @@
 
             if (run.status === 'ready') {
                 const appliedMessage = applied ? `${applied} field(s) applied.` : '';
-                statusMessage(root, config.sidebar ? appliedMessage : [appliedMessage, 'Results are ready to review.'].filter(Boolean).join(' '));
+                if (isRow) announceState([`${plural(pendingCount, 'field', 'fields')} ready to review`, applied ? `${plural(applied, 'field', 'fields')} applied` : ''].filter(Boolean).join(', '));
+                else statusMessage(root, config.sidebar ? appliedMessage : [appliedMessage, 'Results are ready to review.'].filter(Boolean).join(' '));
                 if (openReview) showRunReview(run);
                 else if (notify) window.Craft?.cp?.displayNotice('Autofill results are ready to review.');
             } else if (run.status === 'completed') {
                 const allUnchanged = run.suggestions?.length && run.suggestions.every(item => item.state === 'unchanged');
                 const completion = allUnchanged ? 'Suggestions already match the saved fields.' : 'Autofill complete.';
-                statusMessage(root, applied ? `${applied} field(s) applied.` : completion);
+                if (isRow) {
+                    const note = applied ? plural(applied, 'field applied', 'fields applied') : completion;
+                    showRunNote(note, applied > 0);
+                    announceState(note);
+                } else statusMessage(root, applied ? `${applied} field(s) applied.` : completion);
                 if (notify) window.Craft?.cp?.displayNotice(applied ? 'Autofill fields were applied.' : completion);
                 if (openReview) consumeReviewLink(run);
-            } else if (run.status === 'failed') statusMessage(root, run.error || 'Autofill failed.');
+            } else if (run.status === 'failed') {
+                if (isRow) showFailure(run.error);
+                else statusMessage(root, run.error || 'Autofill failed.');
+            }
             if (waiting) scheduleStatusCheck(run);
         };
         // Ask the server to process a just-queued run in its own request, so results don't wait behind other
@@ -387,6 +498,7 @@
                 userPrompt: request.userPrompt || '',
             });
             autoOpenReview = true;
+            announceChanges = true;
             updateRun(data.run);
             window.Craft?.cp?.runQueue?.();
             processNow(data.run);
@@ -419,14 +531,18 @@
             if (config.seenRunActionUrl && currentRun?.status === 'ready') await requestRun(config.seenRunActionUrl, { runId: currentRun.id });
         };
         const reviewModal = runtime.createReviewModal({ applySuggestion: applySuggestionServer, rejectSuggestion: rejectSuggestionServer, focusMatchedField: runtime.focusMatchedField, instanceId: config.instanceId, fieldRoot: editorRoot, onFinish: markReviewSeen });
+        const setButtonDisabled = (button, disabled) => {
+            if (button === generateButton) setMainDisabled(disabled);
+            else button.disabled = disabled;
+        };
         const lockButton = async (button, callback) => {
-            button.disabled = true;
+            setButtonDisabled(button, true);
             try { await callback(); }
             catch (error) {
                 reviewModal.clear();
-                statusMessage(root, error instanceof Error ? error.message : 'Could not complete Autofill request.');
+                statusMessage(root, error instanceof Error ? error.message : 'Could not complete Autofill request.', 'error');
             }
-            finally { button.disabled = !!(currentRun && ['queued', 'running'].includes(currentRun.status)) || ((!!config.selectedRunId || config.canStart === false) && currentRun?.status !== 'ready'); }
+            finally { setButtonDisabled(button, !!(currentRun && ['queued', 'running'].includes(currentRun.status)) || ((!!config.selectedRunId || config.canStart === false) && currentRun?.status !== 'ready')); }
         };
 
         root.querySelector('[data-autofill-regenerate]')?.addEventListener('click', async () => {
@@ -434,21 +550,24 @@
             try {
                 const data = await requestRun(config.regenerateRunActionUrl, { runId: currentRun.id });
                 autoOpenReview = true;
+                announceChanges = true;
                 updateRun(data.run);
                 window.Craft?.cp?.runQueue?.();
                 processNow(data.run);
-            } catch (error) { statusMessage(root, error.message); }
+            } catch (error) { statusMessage(root, error.message, 'error'); }
         });
         root.querySelector('[data-autofill-cancel]')?.addEventListener('click', async () => {
             if (!currentRun || !window.confirm('Dismiss this run? Applied values stay saved and run history is retained.')) return;
             try {
                 const data = await requestRun(config.cancelRunActionUrl, { runId: currentRun.id });
                 updateRun(data.run);
-                statusMessage(root, 'Run dismissed. Applied values were kept.');
-            } catch (error) { statusMessage(root, error.message); }
+                if (isRow) announce(root, 'Run dismissed. Applied values were kept.');
+                else statusMessage(root, 'Run dismissed. Applied values were kept.');
+            } catch (error) { statusMessage(root, error.message, 'error'); }
         });
 
         generateButton.addEventListener('click', () => {
+            if (isRow && mainDisabled()) return;
             if (runIsWaiting(currentRun)) return checkRunStatus(currentRun);
             if (config.sidebar && isTestMode && currentRun?.status !== 'ready') setSidebarOpen(true);
             return lockButton(generateButton, () => currentRun?.status === 'ready' ? root._autofillStart({}) : saveFirst(
@@ -483,9 +602,11 @@
                     if (!root.isConnected || currentRun) return;
                     if (carriedAutoOpenRunId && String(data.run?.id) === carriedAutoOpenRunId) autoOpenReview = true;
                     updateRun(data.run);
+                    announceChanges = true;
                 })
                 .catch(error => {
-                    if (root.isConnected && !currentRun) statusMessage(root, error.message);
+                    announceChanges = true;
+                    if (root.isConnected && !currentRun) statusMessage(root, error.message, 'error');
                 });
         }
         restorePendingRun(root, config, reviewModal);
