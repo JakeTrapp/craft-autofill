@@ -436,6 +436,32 @@ test('the busy spinner stops for reduced motion', async ({ page }) => {
   expect(await spinner.evaluate(node => getComputedStyle(node).animationName)).toBe('autofillSpin');
 });
 
+// canStart false leaves the main button focusable with aria-disabled. Craft only styles .disabled, so the row must
+// give it a disabled look itself (dimmed, no hover change); the busy look stays at full strength for contrast.
+test('an unavailable main button looks disabled', async ({ page }) => {
+  await login(page);
+  await page.goto(fixture().editorPath);
+  await page.waitForLoadState('networkidle');
+  const main = fieldRuntime(page).locator('[data-autofill-generate]');
+  const look = () => main.evaluate(node => { const style = getComputedStyle(node); return { opacity: style.opacity, cursor: style.cursor, background: style.backgroundColor }; });
+  const enabled = await look();
+  expect(enabled.opacity).toBe('1');
+  await main.evaluate(node => node.setAttribute('aria-disabled', 'true'));
+  const unavailable = await look();
+  expect(unavailable.opacity).toBe('0.5');
+  expect(unavailable.cursor).toBe('not-allowed');
+  await main.hover();
+  expect((await look()).background).toBe(unavailable.background);
+  if (evidenceDir) {
+    await fieldWrapper(page).evaluate(node => node.scrollIntoView({ block: 'center' }));
+    await page.mouse.move(0, 0);
+    const box = (await fieldWrapper(page).boundingBox())!;
+    await page.screenshot({ path: path.join(evidenceDir, 'after-unavailable-desktop.png'), clip: { x: Math.max(0, box.x - 16), y: Math.max(0, box.y - 12), width: box.width + 32, height: box.height + 24 }, animations: 'disabled' });
+  }
+  await main.evaluate(node => { node.dataset.autofillLook = 'busy'; });
+  expect((await look()).opacity).toBe('1');
+});
+
 test('test mode keeps prompt preview and manual parsing with the new row', async ({ page }) => {
   await login(page);
   // The testbench pins test mode off; this testbench-only cookie turns it on for this browser session.

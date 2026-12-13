@@ -30,3 +30,11 @@
 - The preview loads Craft's "Complete the Update" page. The shared dev database is behind the JTDevelop checkout (Craft 5.12.5→5.12.6, CKEditor, Autofill schema 2.3.1→2.3.2), and main has the same gap. Running `php craft up` on the shared database was refused by the permission check, so it's left for Jake. The dev site also has no Autofill field yet.
 - Changed behavior: `field-run-controls.spec.ts` 5/5 passed on a fresh testbench fixture. Full browser suite: 24/25, with one MySQL deadlock in the unrelated bulk asset test, which passed when rerun alone.
 - Reopened all six presentation screenshots. No source edits.
+
+## 2026-12-13 Implement & test (Claude, turn 5)
+
+- Followed up the 2026-12-12 review feedback. `bin/preview start autofill/field-run-controls` now loads `/admin/login` (sign-in page, no pending update) and serves this branch's templates. The dev site still has no Autofill field, so the review note gives the steps to add one. I didn't change the shared dev site.
+- With `canStart` false, the `aria-disabled` main button looked clickable: Craft only styles `.disabled`, and its submit hover still fired. Added a dimmed, not-allowed look with no hover change, kept the busy look at full strength, and added a browser test and the screenshot `after-unavailable-desktop.png`.
+- The testbench database must be recreated (`create-test-database.php`) before a full browser run. Reused data left `ready` runs that redirect `/admin/autofill` to the inbox.
+- Final checks: integration 172/1552 OK, browser 26/26 on a fresh database, PHPUnit 117 OK, PHPStan 56 and ECS 51 (same as main).
+- The hub's preview gc stopped the preview once mid-pass (the task isn't parked), and I restarted it.

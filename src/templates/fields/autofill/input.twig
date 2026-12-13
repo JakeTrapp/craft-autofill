@@ -219,6 +219,16 @@
 }
 /* Busy: Craft's neutral button with a visible edge, kept focusable with aria-disabled while the run waits. */
 .autofill-run-main[aria-disabled="true"] { cursor: default; }
+/* Unavailable (e.g. canStart false): Craft only styles .disabled, so mirror its look for aria-disabled and real disabled row buttons. */
+.autofill-run-row .autofill-run-main[aria-disabled="true"]:not([data-autofill-look="busy"]),
+.autofill-run-row .btn:disabled {
+    opacity: .5;
+    cursor: not-allowed;
+}
+.autofill-run-row .btn.submit.autofill-run-main[aria-disabled="true"]:not([data-autofill-look="busy"]):hover {
+    background: var(--primary-button-bg) !important;
+    border: var(--primary-button-border) !important;
+}
 .autofill-run-row .autofill-run-main[data-autofill-look="busy"] { border: 1px solid var(--gray-400, #7b8794); }
 .autofill-run-main[data-autofill-look="busy"] [data-autofill-icon="busy"] { animation: autofillSpin 0.9s linear infinite; }
 /* Ready: a blue "review" button with the regenerate segment attached. */
