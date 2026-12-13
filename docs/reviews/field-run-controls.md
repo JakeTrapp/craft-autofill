@@ -9,23 +9,23 @@ Autofill keeps Review results, refresh and dismiss together inside narrow entry 
 - Keyboard focus stays on the controls as runs start or are dismissed.
 
 ## Risks
-The standard preview loads sign-in, but its entry control row remains unverified: the dev site needs an Autofill field and the existing Craft login. Screenshots below show the isolated fixture testbench, not that preview.
+The private preview runs this branch, but the dev site has no Autofill field, so the row can't be seen there yet. Adding a demo field to the shared dev database was blocked by the agent's permission check this pass, so the after screenshots come from the isolated fixture testbench (same Craft 5.12.6 and branch code).
 
 ## Verify
 - [ ] Compare the phone and desktop screenshots below → Review results, refresh and X share one compact row.
 - [ ] Compare the 240px screenshots → refresh and X stay inside the field while the label shortens.
-- [ ] After adding the dev-site field below, open its Blog entry and Tab to Autofill → the instructions label and focus ring are visible. Do not generate against a real provider for this check.
+- [ ] To see it live, approve adding the demo field (Preview below), open a Blog entry and Tab to Autofill → the instructions label and focus ring show. Don't generate against a real provider.
 
 ## Preview
-[Open Autofill workflows](https://devbox.tail9f2cf6.ts.net:9605/admin/autofill/workflows), then sign in with the existing JTDevelop Craft login. This is the standard private preview of `agent/field-run-controls`; its login page was browser-checked at 390px and 1280px. The entry-field flow has **not** been checked through this URL.
+[Open Blog entries](https://devbox.tail9f2cf6.ts.net:9605/admin/entries/blog) (path `/admin/entries/blog`), signed in with the existing JTDevelop Craft login. This is the standard private preview of `agent/field-run-controls`; `/admin/login` returned 200 this pass.
 
-To show the field on the dev site:
-1. Autofill → Workflows: create or choose a Blog workflow with an output field.
-2. Settings → Fields → New field: choose Autofill and that workflow.
-3. Settings → Entry types → Blog: add the field to the layout and save.
-4. Open a Blog entry to inspect the row without generating.
+To show the field there, add a demo field to the dev site (dev database only; this pass was not allowed to do it). Either run the prepared script:
 
-These setup steps were not performed. No entry deep link is available yet. The fixture-only browser suite exercises the controls without calling real AI providers.
+```
+docker exec preview-autofill--field-run-controls php storage/af-setup/setup.php
+```
+
+It creates a public "Blog SEO description" workflow (target: SEO description), an Autofill field `autofillPreview`, and puts it under the title on the Blog Content tab. Or do it by hand: Autofill → Workflows → new Blog workflow with an output field; Settings → Fields → new Autofill field using it; Settings → Entry types → Blog → add it to the layout. To remove it later, delete the field and the workflow.
 
 | View | Before | After |
 | --- | --- | --- |
@@ -33,11 +33,16 @@ These setup steps were not performed. No entry deep link is available yet. The f
 | Desktop, 1280px | [Before](field-run-controls/before-ready-desktop.png) | [After](field-run-controls/after-ready-desktop.png) |
 | Field, 240px | [Before](field-run-controls/before-ready-240.png) | [After](field-run-controls/after-ready-240.png) |
 
-All six images were opened and visually inspected this pass. They compare the same Editorial assist field on fixture entries; surrounding fixture content differs. All seven run states at 240px and 640px are also committed in this directory. The after images are testbench captures and still need counterparts from the standard private preview.
+All four phone/desktop images were opened again this pass. They show the same Editorial assist field on fixture entries (surrounding fixture content differs). All seven run states at 240px and 640px are also in this directory.
 
-Keep the preview running for review. Refresh with `~/code/hub/bin/preview start autofill/field-run-controls`; cleanup with `~/code/hub/bin/preview stop autofill/field-run-controls`. The existing disposable fixture server remains on localhost:4611; it does not replace the standard preview.
+Keep the preview running for review. Refresh with `~/code/hub/bin/preview start autofill/field-run-controls`; clean up with `~/code/hub/bin/preview stop autofill/field-run-controls` (this also deletes the setup script). The disposable fixture testbench stays on localhost:4611.
 
 ## Tests
+Presentation pass, 2026-12-13 (Claude): source unchanged.
+- `bash /tmp/af-frc/prepare.sh && AUTOFILL_BROWSER_FIXTURE=/tmp/af-frc/fixture.json npx playwright test --config=/tmp/af-frc/playwright.config.ts tests/browser/field-run-controls.spec.ts`: 6/6 passed (1.6m). This drives the changed row in a real Craft control panel through every state at desktop and phone, plus keyboard focus, live-region text, axe, reduced motion, the disabled look and test mode. Fixture provider only.
+- `bin/preview start autofill/field-run-controls` → running on :9605 at revision 7f4309a; `curl https://devbox.tail9f2cf6.ts.net:9605/admin/login` → 200.
+- Adding the demo field to the shared dev database (`storage/af-setup/setup.php` in the preview container) was refused by the agent permission check; not run.
+
 Presentation pass, 2026-12-13 (Codex): source unchanged. `git diff --check main...HEAD` passed. Standard `bin/preview start autofill/field-run-controls` succeeded; `node /tmp/af-frc/check-preview.mjs` loaded the real Craft sign-in page (HTTP 200) at 390px and 1280px without the pending-update screen. Container mount inspection and SHA-256 verified the loaded input template matches this worktree. This establishes preview startup and code identity, not the changed entry flow. No existing dev-site login was available in the supplied setup.
 
 - `docker run --rm --user 1000:1000 --tmpfs /tmp -v "$PWD:/app:ro" -w /app jtdevelop-devbox-php:local php vendor/bin/phpunit --do-not-cache-result`: 117 tests, 142506 assertions; one existing deprecation.

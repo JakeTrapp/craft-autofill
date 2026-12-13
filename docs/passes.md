@@ -47,3 +47,9 @@
 - Focused browser suite: 6/6 passed (1.7m), including every run state, keyboard focus, live-region text, axe idle/ready, reduced motion, unavailable-button appearance and test mode. PHPUnit: 117 tests / 142506 assertions, one existing deprecation. PHPStan: 56 errors; ECS: 51 fixable errors, matching the documented main baselines.
 - Fresh-database integration rerun: 172 tests / 1552 assertions passed (1m32s), live group skipped.
 - Kept the standard preview running. No merge, push or deploy.
+
+## 2026-12-13 Present (Claude, current cycle turn 4)
+
+- No source edits. Restarted the standard preview (:9605, revision 7f4309a); `/admin/login` returns 200. Set the handoff path to `/admin/entries/blog`.
+- Tried to add a demo Autofill field to the dev site's Blog entry type so the row shows up in the preview. The agent permission check refused the change to the shared dev database. The prepared script (`storage/af-setup/setup.php` in the preview container) and the manual steps are in the review note for Jake to approve or run.
+- Changed behavior rechecked on the fixture testbench: `field-run-controls.spec.ts` 6/6 passed (1.6m). Reopened the four phone/desktop before/after screenshots.
