@@ -38,3 +38,12 @@
 - The testbench database must be recreated (`create-test-database.php`) before a full browser run. Reused data left `ready` runs that redirect `/admin/autofill` to the inbox.
 - Final checks: integration 172/1552 OK, browser 26/26 on a fresh database, PHPUnit 117 OK, PHPStan 56 and ECS 51 (same as main).
 - The hub's preview gc stopped the preview once mid-pass (the task isn't parked), and I restarted it.
+
+## 2026-12-13 Present (Codex, current cycle turn 3)
+
+- No source edits. Rewrote the short handoff, retained earlier test evidence and the WCAG checklist, and opened all six selected comparison images. The existing committed images are fixture-testbench captures, not standard-preview captures.
+- Refreshed the standard hub preview at :9605. Playwright verified Craft sign-in at 390px and 1280px, with no pending update. Docker mount inspection and template SHA-256 confirm this worktree is loaded.
+- The actual changed entry flow remains unverified in that preview: the shared dev site has no Autofill field, and its existing Craft login was not supplied. Documented setup steps and the workflow link; reported the missing preview evidence as a blocker rather than claiming a login check proves the controls work.
+- Focused browser suite: 6/6 passed (1.7m), including every run state, keyboard focus, live-region text, axe idle/ready, reduced motion, unavailable-button appearance and test mode. PHPUnit: 117 tests / 142506 assertions, one existing deprecation. PHPStan: 56 errors; ECS: 51 fixable errors, matching the documented main baselines.
+- Fresh-database integration rerun: 172 tests / 1552 assertions passed (1m32s), live group skipped.
+- Kept the standard preview running. No merge, push or deploy.
