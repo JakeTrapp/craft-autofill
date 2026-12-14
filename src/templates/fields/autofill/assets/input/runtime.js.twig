@@ -406,6 +406,8 @@
             // The row attaches refresh only to ready results; a failed run retries from the main button.
             if (regenerate) regenerate.hidden = isRow ? !(run?.status === 'ready' && run?.canRegenerate) : !run?.canRegenerate;
             if (cancel) cancel.hidden = !run?.canCancel;
+            // Round the main button's right edge unless the refresh segment is attached to it.
+            if (isRow) generateButton.classList.toggle('btngroup-btn-last', !regenerate || regenerate.hidden);
             if (isRow && focused instanceof HTMLElement && [regenerate, cancel].some(button => button?.hidden && button.contains(focused))) {
                 generateButton.focus();
             }

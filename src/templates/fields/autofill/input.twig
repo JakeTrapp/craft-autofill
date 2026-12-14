@@ -53,7 +53,7 @@
     {# One control row: the main button carries the run state; refresh attaches to it when results are ready, and X dismisses the run. #}
     <div class="autofill-run-row" data-autofill-run-row>
         <div class="btngroup autofill-run-group">
-            <button type="button" class="btn submit autofill-run-main" data-autofill-generate data-autofill-look="start" aria-label="{{ '{action} for {workflow}'|t('autofill', {action: actionButtonLabel, workflow: workflowName}) }}">
+            <button type="button" class="btn submit autofill-run-main btngroup-btn-last" data-autofill-generate data-autofill-look="start" aria-label="{{ '{action} for {workflow}'|t('autofill', {action: actionButtonLabel, workflow: workflowName}) }}">
                 <span class="cp-icon autofill-run-icon" data-autofill-icon="start" aria-hidden="true">{{ iconSvg('play') }}</span>
                 <span class="cp-icon autofill-run-icon" data-autofill-icon="busy" aria-hidden="true">{{ iconSvg('spinner-third') }}</span>
                 <span class="cp-icon autofill-run-icon" data-autofill-icon="retry" aria-hidden="true">{{ iconSvg('arrow-rotate-right') }}</span>
