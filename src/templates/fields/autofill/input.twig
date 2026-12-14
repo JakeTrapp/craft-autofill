@@ -39,15 +39,40 @@
 
 {% set isSidebar = sidebar ?? false %}
 {% macro actions(isSidebar, actionButtonLabel, workflowName) %}
-    <div class="{{ isSidebar ? 'autofill-sidebar-actions' : 'buttons' }}">
-        <button type="button" class="btn{{ isSidebar ? ' small' : ' submit' }}" data-autofill-generate{% if isSidebar %} aria-label="{{ actionButtonLabel }} {{ workflowName }}"{% endif %}>{{ actionButtonLabel }}</button>
-        <button type="button" class="btn{{ isSidebar ? ' small autofill-sidebar-icon' : '' }}" data-autofill-regenerate hidden aria-label="{{ isSidebar ? 'Regenerate results for {workflow}'|t('autofill', {workflow: workflowName}) : 'Regenerate results'|t('autofill') }}" title="{{ 'Regenerate results'|t('autofill') }}">
-            {% if isSidebar %}<span class="cp-icon" aria-hidden="true">{{ iconSvg('arrow-rotate-right') }}</span>{% else %}{{ 'Regenerate'|t('autofill') }}{% endif %}
+    {% if isSidebar %}
+    <div class="autofill-sidebar-actions">
+        <button type="button" class="btn small" data-autofill-generate aria-label="{{ actionButtonLabel }} {{ workflowName }}">{{ actionButtonLabel }}</button>
+        <button type="button" class="btn small autofill-sidebar-icon" data-autofill-regenerate hidden aria-label="{{ 'Regenerate results for {workflow}'|t('autofill', {workflow: workflowName}) }}" title="{{ 'Regenerate results'|t('autofill') }}">
+            <span class="cp-icon" aria-hidden="true">{{ iconSvg('arrow-rotate-right') }}</span>
         </button>
-        <button type="button" class="btn{{ isSidebar ? ' small autofill-sidebar-icon' : '' }}" data-autofill-cancel hidden aria-label="{{ isSidebar ? 'Dismiss run for {workflow}'|t('autofill', {workflow: workflowName}) : 'Dismiss run'|t('autofill') }}" title="{{ 'Dismiss run'|t('autofill') }}">
-            {% if isSidebar %}<span class="cp-icon" aria-hidden="true">{{ iconSvg('xmark') }}</span>{% else %}{{ 'Dismiss run'|t('autofill') }}{% endif %}
+        <button type="button" class="btn small autofill-sidebar-icon" data-autofill-cancel hidden aria-label="{{ 'Dismiss run for {workflow}'|t('autofill', {workflow: workflowName}) }}" title="{{ 'Dismiss run'|t('autofill') }}">
+            <span class="cp-icon" aria-hidden="true">{{ iconSvg('xmark') }}</span>
         </button>
     </div>
+    {% else %}
+    {# One control row: the main button carries the run state; refresh attaches to it when results are ready, and X dismisses the run. #}
+    <div class="autofill-run-row" data-autofill-run-row>
+        <div class="btngroup autofill-run-group">
+            <button type="button" class="btn submit autofill-run-main btngroup-btn-last" data-autofill-generate data-autofill-look="start" aria-label="{{ '{action} for {workflow}'|t('autofill', {action: actionButtonLabel, workflow: workflowName}) }}">
+                <span class="cp-icon autofill-run-icon" data-autofill-icon="start" aria-hidden="true">{{ iconSvg('play') }}</span>
+                <span class="cp-icon autofill-run-icon" data-autofill-icon="busy" aria-hidden="true">{{ iconSvg('spinner-third') }}</span>
+                <span class="cp-icon autofill-run-icon" data-autofill-icon="retry" aria-hidden="true">{{ iconSvg('arrow-rotate-right') }}</span>
+                <span class="autofill-run-label" data-autofill-label>{{ actionButtonLabel }}</span>
+                <span class="autofill-run-badge" data-autofill-badge aria-hidden="true" hidden></span>
+            </button>
+            <button type="button" class="btn autofill-run-segment" data-autofill-regenerate hidden aria-label="{{ 'Regenerate results'|t('autofill') }}" title="{{ 'Regenerate results'|t('autofill') }}">
+                <span class="cp-icon autofill-run-icon" aria-hidden="true">{{ iconSvg('arrow-rotate-right') }}</span>
+            </button>
+        </div>
+        <button type="button" class="btn autofill-run-dismiss" data-autofill-cancel hidden aria-label="{{ 'Dismiss run'|t('autofill') }}" title="{{ 'Dismiss run'|t('autofill') }}">
+            <span class="cp-icon autofill-run-icon" aria-hidden="true">{{ iconSvg('xmark') }}</span>
+        </button>
+        <span class="autofill-run-note" data-autofill-run-note hidden>
+            <span class="cp-icon autofill-run-icon" aria-hidden="true">{{ iconSvg('check') }}</span>
+            <span class="autofill-run-note__text" data-autofill-run-note-text></span>
+        </span>
+    </div>
+    {% endif %}
 {% endmacro %}
 {% import _self as runtimeUi %}
 <div
@@ -77,19 +102,25 @@
             {% endif %}
             {% if showUserPromptInput %}
                 <div class="field">
-                    {% if isSidebar %}<div class="heading"><label for="autofill-user-prompt-{{ autofillDomId }}">{{ 'Additional instructions'|t('autofill') }}</label></div>{% endif %}
+                    <div class="heading"><label for="autofill-user-prompt-{{ autofillDomId }}">{{ 'Additional instructions'|t('autofill') }}</label></div>
                     <div class="input ltr">
-                        <textarea id="autofill-user-prompt-{{ autofillDomId }}" class="text fullwidth" rows="{{ isSidebar ? 3 : 5 }}" data-autofill-user-prompt placeholder="{{ isSidebar ? 'Optional instructions for this run'|t('autofill') : 'Type your request/context here...'|t('autofill') }}"></textarea>
+                        <textarea id="autofill-user-prompt-{{ autofillDomId }}" class="text fullwidth" rows="3" data-autofill-user-prompt placeholder="{{ isSidebar ? 'Optional instructions for this run'|t('autofill') : 'Type your request/context here...'|t('autofill') }}"></textarea>
                     </div>
                 </div>
             {% endif %}
             {% if not isSidebar %}{{ runtimeUi.actions(false, actionButtonLabel, field.name ?: field.workflowHandle) }}{% endif %}
-            <p class="autofill-runtime__status" data-autofill-run-status role="status" aria-live="polite" hidden></p>
+            {% if isSidebar %}
+                <p class="autofill-runtime__status" data-autofill-run-status role="status" aria-live="polite" hidden></p>
+            {% else %}
+                {# The one extra line: errors, the background-save warning and permission notes. Announcements go through the live region below. #}
+                <div class="autofill-runtime__status" data-autofill-run-status hidden></div>
+                <p class="visually-hidden" data-autofill-live role="status" aria-live="polite" aria-atomic="true"></p>
+            {% endif %}
         </div>
         {% if isTestMode %}
             <div class="field">
-                <div class="heading"><label>{{ 'Built Prompt Preview'|t('autofill') }}</label></div>
-                <div class="input ltr"><textarea class="text fullwidth code" rows="{{ isSidebar ? 6 : 16 }}" readonly data-autofill-preview placeholder="Preview appears here after clicking Generate."></textarea></div>
+                <div class="heading"><label for="autofill-preview-{{ autofillDomId }}">{{ 'Built Prompt Preview'|t('autofill') }}</label></div>
+                <div class="input ltr"><textarea id="autofill-preview-{{ autofillDomId }}" class="text fullwidth code" rows="{{ isSidebar ? 6 : 16 }}" readonly data-autofill-preview placeholder="Preview appears here after clicking Generate."></textarea></div>
             </div>
             <div class="field">
                 <div class="heading"><label for="autofill-response-input-{{ autofillDomId }}">{{ 'Test Response Input'|t('autofill') }}</label></div>
@@ -120,6 +151,150 @@
 
 .autofill-runtime__primary .buttons {
     margin-top: 0;
+}
+
+.autofill-runtime:not(.autofill-runtime--sidebar) .autofill-runtime__primary > .field > .heading { margin-bottom: 4px; }
+.autofill-runtime:not(.autofill-runtime--sidebar) .autofill-runtime__primary > .field > .heading label {
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--fg-subtle, #59687a);
+}
+
+/* In-entry run controls: one row that never wraps. The main label truncates first; refresh and X keep their size. */
+.autofill-run-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    max-width: 100%;
+}
+.autofill-run-group {
+    flex: 0 1 auto;
+    min-width: 0;
+}
+.autofill-run-row .btn {
+    min-height: 2rem;
+    height: 2rem;
+}
+.autofill-run-row .btn:focus-visible { z-index: 2; }
+.autofill-run-main {
+    flex: 0 1 auto;
+    gap: 6px;
+    min-width: 0;
+    max-width: 100%;
+    padding-inline: 12px;
+}
+.autofill-run-icon {
+    display: block;
+    flex: 0 0 auto;
+    width: 14px;
+    height: 14px;
+}
+.autofill-run-icon svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    fill: currentColor;
+}
+.autofill-run-main [data-autofill-icon] { display: none; }
+.autofill-run-main[data-autofill-look="start"] [data-autofill-icon="start"],
+.autofill-run-main[data-autofill-look="busy"] [data-autofill-icon="busy"],
+.autofill-run-main[data-autofill-look="retry"] [data-autofill-icon="retry"] { display: block; }
+.autofill-run-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.autofill-run-badge {
+    flex: 0 0 auto;
+    min-width: 18px;
+    padding: 0 6px;
+    border-radius: 9px;
+    background: var(--white, #fff);
+    color: var(--blue-800, #1e40af);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 18px;
+}
+/* Busy: Craft's neutral button with a visible edge, kept focusable with aria-disabled while the run waits. */
+.autofill-run-main[aria-disabled="true"] { cursor: default; }
+/* Unavailable (e.g. canStart false): Craft only styles .disabled, so mirror its look for aria-disabled and real disabled row buttons. */
+.autofill-run-row .autofill-run-main[aria-disabled="true"]:not([data-autofill-look="busy"]),
+.autofill-run-row .btn:disabled {
+    opacity: .5;
+    cursor: not-allowed;
+}
+.autofill-run-row .btn.submit.autofill-run-main[aria-disabled="true"]:not([data-autofill-look="busy"]):hover {
+    background: var(--primary-button-bg) !important;
+    border: var(--primary-button-border) !important;
+}
+.autofill-run-row .autofill-run-main[data-autofill-look="busy"] { border: 1px solid var(--gray-400, #7b8794); }
+.autofill-run-main[data-autofill-look="busy"] [data-autofill-icon="busy"] { animation: autofillSpin 0.9s linear infinite; }
+/* Ready: a blue "review" button with the regenerate segment attached. */
+.autofill-run-row .autofill-run-main[data-autofill-look="review"],
+.autofill-run-row .autofill-run-segment {
+    background-color: var(--blue-600, #2563eb);
+    color: var(--white, #fff);
+}
+.autofill-run-row .autofill-run-main[data-autofill-look="review"]:hover,
+.autofill-run-row .autofill-run-segment:hover {
+    background-color: var(--blue-700, #1d4ed8);
+}
+.autofill-run-segment,
+.autofill-run-dismiss {
+    flex: 0 0 auto;
+    width: 2rem;
+    padding-inline: 0 !important;
+}
+.autofill-run-dismiss {
+    background-color: transparent;
+    color: var(--fg-subtle, #59687a);
+}
+.autofill-run-dismiss:hover {
+    background-color: var(--button-bg, #e4e9ee);
+    color: var(--text-color, #3f4d5a);
+}
+/* The completed note gives way before the main label does. */
+.autofill-run-note {
+    flex: 0 1000 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    margin-inline-start: 4px;
+    font-size: 12px;
+    color: var(--fg-subtle, #59687a);
+    white-space: nowrap;
+}
+.autofill-run-note.is-success { color: var(--fg-success, #0f766e); }
+.autofill-run-note__text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.autofill-runtime:not(.autofill-runtime--sidebar) .autofill-runtime__primary > .autofill-runtime__status {
+    margin-top: -4px;
+    font-size: 12px;
+    line-height: 1.4;
+    color: var(--fg-subtle, #59687a);
+    overflow-wrap: anywhere;
+}
+.autofill-runtime:not(.autofill-runtime--sidebar) .autofill-runtime__primary > .autofill-runtime__status.is-error { color: var(--fg-error, #d81f23); }
+.autofill-runtime:not(.autofill-runtime--sidebar) .autofill-runtime__status details { display: inline; }
+.autofill-runtime__status summary { display: inline; cursor: pointer; text-decoration: underline; }
+.autofill-runtime:not(.autofill-runtime--sidebar) .autofill-runtime__status details[open] { display: block; }
+.autofill-runtime:not(.autofill-runtime--sidebar) .autofill-runtime__status details p {
+    margin: 4px 0 0;
+    padding: 8px;
+    border: 1px solid var(--gray-200, #dce2e8);
+    border-radius: var(--radius-sm, 4px);
+    background: var(--white, #fff);
+    color: var(--text-color, #3f4d5a);
+    white-space: pre-wrap;
+}
+@media (prefers-reduced-motion: reduce) {
+    .autofill-run-main[data-autofill-look="busy"] [data-autofill-icon="busy"] { animation: none; }
 }
 
 .autofill-runtime [hidden] { display: none !important; }

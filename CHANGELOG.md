@@ -1,5 +1,17 @@
 # Release Notes for Autofill
 
+## Unreleased
+
+### Changed
+
+- The Autofill field on entries and assets now has one compact control row. The main button shows the run’s state (Queued…, Generating…, Review results with the number of pending fields, Try again), Regenerate is a refresh icon attached to it, and Dismiss run is an X beside it. The row no longer overflows into the sidebar in narrow fields; the label shortens instead. ([#3](https://github.com/JakeTrapp/craft-autofill/issues/3))
+- The field’s Additional instructions box now has a visible label, and its status line only shows errors, the background-save warning and permission notes. A long error stays behind a Details link. Completed runs show a short “N fields applied” note beside the button.
+- Screen readers now hear run state changes through one live region, the busy button keeps keyboard focus, and focus moves back to the main button when Regenerate or Dismiss disappears.
+
+### Fixed
+
+- Fixed the “Built Prompt Preview” label in test mode not being tied to its text box.
+
 ## 2.5.0 - 2026-12-11
 
 > [!IMPORTANT]

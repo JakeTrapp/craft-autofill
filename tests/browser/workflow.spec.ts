@@ -158,7 +158,7 @@ test('create workflow, configure field, generate, review, and persist', async ({
   // A run started from the field opens its review by itself once it is ready.
   const modal = page.locator('[data-autofill-review-modal]:not([hidden])');
   await expect(modal).toHaveCount(1, { timeout: 30000 });
-  await expect(inlineRuntime.locator('[data-autofill-generate]')).toHaveText('Review results');
+  await expect(inlineRuntime.locator('[data-autofill-generate]')).toHaveText(/^\s*Review results\s*\d*\s*$/);
   await expect(modal).toHaveJSProperty('open', true);
   await expectCurrentReview(modal, reviewRows[0], 0, reviewRows.length);
   await expect(title).toHaveValue('Browser E2E updated title');
@@ -243,7 +243,7 @@ test('asset workflow generates and persists alt text and caption', async ({ page
 
   const modal = page.locator(`[data-autofill-review-modal][data-autofill-instance-id="${assetInstanceId}"]`);
   await expect(modal).toHaveJSProperty('open', true, { timeout: 30000 });
-  await expect(assetRuntime.locator('[data-autofill-generate]')).toHaveText('Review results');
+  await expect(assetRuntime.locator('[data-autofill-generate]')).toHaveText(/^\s*Review results\s*\d*\s*$/);
   await expect(modal.locator('[data-autofill-review-field]')).toContainText(/alt/i);
   await expect(modal.locator('[data-autofill-review-editor] textarea, [data-autofill-review-editor] input').first()).toHaveValue(/Fixture generated value/);
   fs.mkdirSync('tests/browser/artifacts', { recursive: true });
@@ -497,7 +497,7 @@ test('bulk asset generation persists results and supports review from the inbox'
   await closeReload;
   await expect(modal).toHaveCount(0);
   const runtime = page.locator('[data-autofill-runtime]').first();
-  await expect(runtime.locator('[data-autofill-generate]')).toHaveText('Review results');
+  await expect(runtime.locator('[data-autofill-generate]')).toHaveText(/^\s*Review results\s*\d*\s*$/);
   await runtime.locator('[data-autofill-generate]').click();
   await expect(modal).toHaveJSProperty('open', true);
   let rejectedSecurityToken = false;
