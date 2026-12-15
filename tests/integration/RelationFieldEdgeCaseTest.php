@@ -34,6 +34,15 @@ use Tests\Support\TestProject;
 
 final class RelationFieldEdgeCaseTest extends Unit
 {
+    protected function _before(): void
+    {
+        // Craft rolls the database back between tests but memoizes sections and element sources
+        // per process, so reused IDs can resolve to a rolled-back section. A web request starts fresh.
+        Craft::$app->getEntries()->reset();
+        \craft\base\Element::forgetSources();
+        (fn() => $this->sources = [])->call(Craft::$app->getElementSources());
+    }
+
     public function testRelatedFieldJsonFormsNormalizeWithoutCoercingInvalidItems(): void
     {
         foreach ([

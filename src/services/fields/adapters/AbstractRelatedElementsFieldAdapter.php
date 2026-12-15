@@ -8,14 +8,21 @@ use Craft;
 use craft\base\ElementInterface;
 use craft\base\FieldInterface;
 use craft\db\Table;
-use craft\elements\Entry;
+use craft\elements\conditions\ElementCondition;
+use craft\elements\db\ElementQueryInterface;
 use craft\fields\BaseRelationField;
+use craft\helpers\Component as ComponentHelper;
+use craft\helpers\ElementHelper;
 use craft\helpers\Json;
+use craft\services\ElementSources;
 use yii\base\InvalidConfigException;
 
 abstract class AbstractRelatedElementsFieldAdapter implements FieldAdapterInterface
 {
     private const ALL_MODE_CANDIDATE_CAP = 1000;
+
+    /** The element being autofilled, for selection conditions and the target site. */
+    private static ?ElementInterface $referenceElement = null;
 
     public function isAvailableInLiteVersion(): bool
     {
@@ -181,6 +188,11 @@ abstract class AbstractRelatedElementsFieldAdapter implements FieldAdapterInterf
 
     public function applySuggestionToEntry(FieldInterface $field, ElementInterface $entry, mixed $value): mixed
     {
+        return self::withReferenceElement($entry, fn(): mixed => $this->applySuggestion($field, $entry, $value));
+    }
+
+    private function applySuggestion(FieldInterface $field, ElementInterface $entry, mixed $value): mixed
+    {
         if (!$this->validateSuggestion($field, $value)) {
             throw new \RuntimeException(sprintf('The %s suggestion contains invalid, unavailable, or ambiguous selections.', $this->displayTypeName()));
         }
@@ -220,6 +232,9 @@ abstract class AbstractRelatedElementsFieldAdapter implements FieldAdapterInterf
         }
 
         $query = $this->buildElementQuery($field);
+        if ($query === null) {
+            return [];
+        }
         $query->limit(null);
 
         try {
@@ -230,7 +245,6 @@ abstract class AbstractRelatedElementsFieldAdapter implements FieldAdapterInterf
 
         $rows = [];
         foreach ($elements as $element) {
-            if ($element instanceof ElementInterface && !\jtdev\craftautofill\services\permissions\RelatedElementAccess::canRead($element)) continue;
             if (!$element instanceof ElementInterface) {
                 continue;
             }
@@ -294,10 +308,11 @@ abstract class AbstractRelatedElementsFieldAdapter implements FieldAdapterInterf
         }
 
         $query = $this->buildElementQuery($field);
-        $query->limit(null);
-        if (method_exists($query, 'id')) {
-            $query->id($popularTargetIds);
+        if ($query === null) {
+            return [];
         }
+        $query->limit(null);
+        $query->andWhere(['elements.id' => $popularTargetIds]);
 
         try {
             $elements = $query->all();
@@ -312,7 +327,6 @@ abstract class AbstractRelatedElementsFieldAdapter implements FieldAdapterInterf
 
         $rows = [];
         foreach ($elements as $element) {
-            if ($element instanceof ElementInterface && !\jtdev\craftautofill\services\permissions\RelatedElementAccess::canRead($element)) continue;
             if (!$element instanceof ElementInterface || !is_numeric($element->id)) {
                 continue;
             }
@@ -357,6 +371,9 @@ abstract class AbstractRelatedElementsFieldAdapter implements FieldAdapterInterf
         }
 
         $query = $this->buildElementQuery($field);
+        if ($query === null) {
+            return [];
+        }
         $query->limit(null);
 
         try {
@@ -368,7 +385,6 @@ abstract class AbstractRelatedElementsFieldAdapter implements FieldAdapterInterf
 
         $idsByLowerTitle = [];
         foreach ($elements as $element) {
-            if ($element instanceof ElementInterface && !\jtdev\craftautofill\services\permissions\RelatedElementAccess::canRead($element)) continue;
             if (!$element instanceof ElementInterface) {
                 continue;
             }
@@ -451,7 +467,6 @@ abstract class AbstractRelatedElementsFieldAdapter implements FieldAdapterInterf
             if (!$item instanceof ElementInterface) {
                 continue;
             }
-            if (!\jtdev\craftautofill\services\permissions\RelatedElementAccess::canRead($item)) throw new \RuntimeException('A related context item is unavailable to you.');
             $title = trim((string)($item->title ?? ''));
             if ($title !== '' && !in_array($title, $titles, true)) {
                 $titles[] = $title;
@@ -531,81 +546,174 @@ abstract class AbstractRelatedElementsFieldAdapter implements FieldAdapterInterf
         return [];
     }
 
-    protected function buildElementQuery(FieldInterface $field): mixed
+    /**
+     * Runs $operation with the element being autofilled as the reference for
+     * the field's selection condition and target site, as Craft's picker does.
+     */
+    public static function withReferenceElement(?ElementInterface $element, callable $operation): mixed
+    {
+        $previous = self::$referenceElement;
+        self::$referenceElement = $element ?? $previous;
+        try {
+            return $operation();
+        } finally {
+            self::$referenceElement = $previous;
+        }
+    }
+
+    /**
+     * Candidates are what the user could pick in this field by hand, built the
+     * way Craft's element picker builds them: each input source's own criteria
+     * (or custom-source condition), the field's selection criteria and selection
+     * condition, no self-relation unless allowed, in the field's target site.
+     * Input sources and criteria carry Craft's "Show unpermitted sections/entries"
+     * settings. There is deliberately no per-target Elements::canView() check: an
+     * editor who can save the entry may relate anything the field offers.
+     *
+     * Returns null when the field offers nothing: no sources left for this user,
+     * or none that resolve. It never falls back to an unfiltered query.
+     */
+    protected function buildElementQuery(FieldInterface $field): ?ElementQueryInterface
     {
         $elementType = $this->elementTypeClass();
+        $reference = self::$referenceElement;
+        /** @var ElementQueryInterface $query */
         $query = $elementType::find();
-
-        if ($field instanceof BaseRelationField) {
-            foreach ($field->getInputSelectionCriteria() as $key => $criteriaValue) {
-                if (method_exists($query, $key)) {
-                    $query->{$key}($criteriaValue);
-                }
-            }
-
-            $this->applySourceFilters($field, $query);
-        }
-
-        if (method_exists($query, 'siteId')) {
-            $query->siteId(Craft::$app->getSites()->getCurrentSite()->id);
-        }
+        // Default to every status first, so a status rule in the selection condition can narrow it.
         if (method_exists($query, 'status')) {
             $query->status(null);
+        }
+
+        if ($field instanceof BaseRelationField) {
+            $this->applyCriteria($query, $field->getInputSelectionCriteria());
+            $condition = $field->getSelectionCondition();
+            if ($condition instanceof ElementCondition) {
+                $condition->referenceElement = $reference;
+            }
+            $condition?->modifyQuery($query);
+            if (!$field->allowSelfRelations && $reference !== null) {
+                // Like Craft's picker: a draft must not be related to its own published entry.
+                $selfIds = array_values(array_unique(array_filter(
+                    [(int)$reference->id, (int)$reference->getCanonicalId()],
+                    static fn(int $id): bool => $id > 0,
+                )));
+                if ($selfIds !== []) {
+                    $query->andWhere(['not', ['elements.id' => $selfIds]]);
+                }
+            }
+            if (!$this->restrictToViewableSections($field, $query)) {
+                return null;
+            }
+        }
+
+        $siteId = $field instanceof BaseRelationField
+            ? (fn(?ElementInterface $element): int => $this->targetSiteId($element))->call($field, $reference)
+            : (int)Craft::$app->getSites()->getCurrentSite()->id;
+        if (method_exists($query, 'siteId')) {
+            $query->siteId($siteId);
+        }
+
+        if ($field instanceof BaseRelationField && !$this->applyInputSources($field, $elementType, $query)) {
+            return null;
         }
 
         return $query;
     }
 
-    protected function applySourceFilters(BaseRelationField $field, mixed $query): void
+    /**
+     * Enforces "Show unpermitted sections" off for the acting user explicitly.
+     *
+     * Craft builds the permitted source list from getEditableSections(), which returns
+     * every section in console requests, so a queue worker would otherwise ignore the
+     * initiating editor's "View entries" permissions. Returns false when the user can
+     * view none of the sections.
+     */
+    private function restrictToViewableSections(BaseRelationField $field, ElementQueryInterface $query): bool
     {
-        $sources = $field->getInputSources();
-        if ($sources === '*' || $sources === null) {
-            return;
+        if (!$field instanceof \craft\fields\Entries || $field->showUnpermittedSections) {
+            return true;
         }
-
-        $sourceList = is_array($sources) ? $sources : [$sources];
+        $user = Craft::$app->getUser()->getIdentity();
+        if ($user === null) {
+            return false;
+        }
         $sectionIds = [];
-        $categoryGroupIds = [];
-        $tagGroupIds = [];
-
-        foreach ($sourceList as $source) {
-            $raw = trim((string)$source);
-            if ($raw === '') {
-                continue;
+        foreach (Craft::$app->getEntries()->getAllSections() as $section) {
+            if ($user->can('viewEntries:' . $section->uid)) {
+                $sectionIds[] = (int)$section->id;
             }
+        }
+        if ($sectionIds === []) {
+            return false;
+        }
+        $query->andWhere(['entries.sectionId' => $sectionIds]);
+        return true;
+    }
 
-            if (preg_match('/^section:([0-9a-f\-]+)$/i', $raw, $m) === 1) {
-                $section = Craft::$app->getEntries()->getSectionByUid($m[1]);
-                if ($section?->id) {
-                    $sectionIds[] = (int)$section->id;
-                }
-                continue;
+    /**
+     * Limits the query to the field's input sources, as Craft's picker does. Returns
+     * false when no source is left or none resolves (a deleted section, a missing
+     * custom source): that offers nothing rather than every element.
+     *
+     * @param class-string<ElementInterface> $elementType
+     */
+    private function applyInputSources(BaseRelationField $field, string $elementType, ElementQueryInterface $query): bool
+    {
+        $keys = $field->getInputSources(self::$referenceElement);
+        if ($keys === '*' || $keys === null) {
+            return true;
+        }
+
+        $sources = [];
+        foreach ((array)$keys as $key) {
+            $source = ElementHelper::findSource($elementType, (string)$key, ElementSources::CONTEXT_MODAL);
+            if ($source !== null && ($source['type'] ?? null) !== ElementSources::TYPE_HEADING) {
+                $sources[] = $source;
             }
+        }
+        if ($sources === []) {
+            return false;
+        }
 
-            if (preg_match('/^(group|categorygroup):([0-9a-f\-]+)$/i', $raw, $m) === 1) {
-                $group = Craft::$app->getCategories()->getGroupByUid($m[2]);
-                if ($group?->id) {
-                    $categoryGroupIds[] = (int)$group->id;
-                }
-                continue;
-            }
-
-            if (preg_match('/^taggroup:([0-9a-f\-]+)$/i', $raw, $m) === 1) {
-                $group = Craft::$app->getTags()->getTagGroupByUid($m[1]);
-                if ($group?->id) {
-                    $tagGroupIds[] = (int)$group->id;
+        // Sources run on copies of the already restricted query and are combined by element ID.
+        // Applying a source to the main query would let its criteria overwrite the field's own
+        // restrictions on the same parameter (for example editable or status), not narrow them.
+        $ids = [];
+        foreach ($sources as $source) {
+            $sourceQuery = clone $query;
+            if ($this->applySource($sourceQuery, $source)) {
+                foreach ($sourceQuery->limit(null)->ids() as $id) {
+                    $ids[(int)$id] = true;
                 }
             }
         }
+        if ($ids === []) {
+            return false;
+        }
+        $query->andWhere(['elements.id' => array_keys($ids)]);
+        return true;
+    }
 
-        if ($sectionIds !== [] && method_exists($query, 'sectionId')) {
-            $query->sectionId(array_values(array_unique($sectionIds)));
+    /** @param array<string,mixed> $source */
+    private function applySource(ElementQueryInterface $query, array $source): bool
+    {
+        if (($source['type'] ?? null) === ElementSources::TYPE_CUSTOM) {
+            if (empty($source['condition'])) {
+                return false;
+            }
+            /** @var \craft\elements\conditions\ElementConditionInterface $condition */
+            $condition = Craft::$app->getConditions()->createCondition($source['condition']);
+            $condition->modifyQuery($query);
         }
-        if ($categoryGroupIds !== [] && method_exists($query, 'groupId')) {
-            $query->groupId(array_values(array_unique($categoryGroupIds)));
-        }
-        if ($tagGroupIds !== [] && method_exists($query, 'groupId')) {
-            $query->groupId(array_values(array_unique($tagGroupIds)));
+        $this->applyCriteria($query, $source['criteria'] ?? []);
+        return true;
+    }
+
+    private function applyCriteria(ElementQueryInterface $query, array $criteria): void
+    {
+        $criteria = ElementHelper::cleanseQueryCriteria($criteria);
+        if ($criteria !== []) {
+            Craft::configure($query, ComponentHelper::cleanseConfig($criteria));
         }
     }
 

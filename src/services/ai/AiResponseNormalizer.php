@@ -94,6 +94,23 @@ class AiResponseNormalizer extends Component
         bool $fromModel = false,
     ): AiGenerationResult
     {
+        // Relation suggestions are matched against the field's selection condition for this element.
+        $element = $this->fieldConfigBuilder->elementOverride
+            ?? ($entryId ? Craft::$app->getElements()->getElementById($entryId, null, $siteId) : null);
+        return \jtdev\craftautofill\services\fields\adapters\AbstractRelatedElementsFieldAdapter::withReferenceElement(
+            $element,
+            fn(): AiGenerationResult => $this->normalizeAutofillResponseForElement($rawResponse, $fieldId, $entryId, $siteId, $fromModel),
+        );
+    }
+
+    private function normalizeAutofillResponseForElement(
+        string $rawResponse,
+        int $fieldId,
+        ?int $entryId,
+        ?int $siteId,
+        bool $fromModel,
+    ): AiGenerationResult
+    {
         try {
             $parsed = $this->parseSuggestionJson($rawResponse);
             $config = $this->fieldConfigBuilder->buildFromFieldId($fieldId, $entryId, $siteId);

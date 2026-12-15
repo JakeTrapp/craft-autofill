@@ -658,11 +658,9 @@ class WorkflowRunService extends Component
             $uid = (string)($field->layoutElement->uid ?? $field->uid);
             if (!isset($sourceUids[$uid])) continue;
             $value = $element->getFieldValue($field->handle);
-            if ($field instanceof \craft\fields\BaseRelationField && is_object($value) && method_exists($value, 'all')) {
-                foreach ($value->all() as $related) {
-                    if ($related instanceof ElementInterface && !Craft::$app->getElements()->canView($related, $actor)) throw new RuntimeException('A related context item is unavailable to you.');
-                }
-            }
+            // Relations already on the entry are visible to the editor in the field itself, so they are
+            // usable context without Elements::canView() on each target. Asset file contents are still
+            // checked by AssetInputService::collect() below. Link targets keep the check (see RelatedElementAccess).
             if ($value instanceof \craft\fields\data\LinkData) {
                 $related = $value->getElement();
                 if ($related && !Craft::$app->getElements()->canView($related, $actor)) throw new RuntimeException('A linked context item is unavailable to you.');

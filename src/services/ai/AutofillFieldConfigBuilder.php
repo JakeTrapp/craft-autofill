@@ -108,7 +108,7 @@ class AutofillFieldConfigBuilder extends Component
                     continue;
                 }
 
-                $fieldContractsByUid[$uid] = $adapter->buildPromptContract($layoutField, $rowPromptConfigByUid[$uid] ?? []);
+                $fieldContractsByUid[$uid] = \jtdev\craftautofill\services\fields\adapters\AbstractRelatedElementsFieldAdapter::withReferenceElement($entry, fn(): array => $adapter->buildPromptContract($layoutField, $rowPromptConfigByUid[$uid] ?? []));
                 $fieldNameByUid[$uid] = (string)($layoutField->name ?? $uid);
                 $fieldHandleByUid[$uid] = (string)($layoutField->handle ?? '');
                 $fieldAdapterKeyByUid[$uid] = $adapter->getKey();

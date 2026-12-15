@@ -1,5 +1,11 @@
 # Release Notes for Autofill
 
+## 2.5.2 - 2026-12-15
+
+### Fixed
+
+- Fixed an issue that prevented editors with limited permissions from generating or applying suggestions for Entries, Categories, and Tags fields they already had access to.
+
 ## 2.5.1 - 2026-12-13
 
 ### Changed

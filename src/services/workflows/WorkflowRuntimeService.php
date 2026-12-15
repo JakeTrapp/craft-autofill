@@ -111,7 +111,7 @@ class WorkflowRuntimeService extends Component
     {
         $actor ??= Craft::$app->getUser()->getIdentity();
         if ($actor !== null) $definition = $this->definitionForActor($definition, $element, $actor);
-        return $this->withActor($actor, fn(): string => AutofillPlugin::getInstance()->getAiService()->promptBuilder->buildForElementPrompt($userPrompt, $definition, $element));
+        return $this->withActor($actor, fn(): string => AutofillPlugin::getInstance()->getAiService()->promptBuilder->buildForElementPrompt($userPrompt, $definition, $element), $element);
     }
 
     public function generate(
@@ -121,7 +121,7 @@ class WorkflowRuntimeService extends Component
         ?User $actor = null,
         ?callable $beforeRepair = null,
     ): array {
-        return $this->withActor($actor, fn(): array => $this->generateForActor($definition, $element, $userPrompt, $actor, $beforeRepair));
+        return $this->withActor($actor, fn(): array => $this->generateForActor($definition, $element, $userPrompt, $actor, $beforeRepair), $element);
     }
 
     private function generateForActor(
@@ -276,8 +276,14 @@ class WorkflowRuntimeService extends Component
         throw new RuntimeException('The selected AI model configuration is missing or disabled.');
     }
 
-    private function withActor(?User $actor, callable $operation): mixed
+    private function withActor(?User $actor, callable $operation, ?ElementInterface $element = null): mixed
     {
+        if ($element !== null) {
+            return \jtdev\craftautofill\services\fields\adapters\AbstractRelatedElementsFieldAdapter::withReferenceElement(
+                $element,
+                fn(): mixed => $this->withActor($actor, $operation),
+            );
+        }
         $session = Craft::$app->getUser();
         $previous = $session->getIdentity();
         if ($actor === null || $actor === $previous) return $operation();
@@ -332,7 +338,7 @@ class WorkflowRuntimeService extends Component
 
     public function apply(AutofillField $definition, ElementInterface $element, array $suggestion, ?User $actor = null): array
     {
-        return $this->withActor($actor, fn(): array => $this->applyForActor($definition, $element, $suggestion, $actor));
+        return $this->withActor($actor, fn(): array => $this->applyForActor($definition, $element, $suggestion, $actor), $element);
     }
 
     public function matchesSavedValue(ElementInterface $element, array $suggestion, ?User $actor = null): bool
@@ -355,7 +361,7 @@ class WorkflowRuntimeService extends Component
 
             foreach ($element->getFieldLayout()?->getCustomFields() ?? [] as $field) {
                 if ((string)($field->layoutElement->uid ?? $field->uid) === $uid) {
-                    return $this->withActor($actor, fn(): bool => $this->matchesCustomField($element, $field, $suggestion['value']));
+                    return $this->withActor($actor, fn(): bool => $this->matchesCustomField($element, $field, $suggestion['value']), $element);
                 }
             }
         } catch (Throwable) {

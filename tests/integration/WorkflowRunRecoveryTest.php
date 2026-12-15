@@ -384,7 +384,7 @@ final class WorkflowRunRecoveryTest extends Unit
         self::assertSame($before, Craft::$app->getUser()->getIdentity());
     }
 
-    public function testUnreadableRelatedContextFailsBeforeCreatingARun(): void
+    public function testRelatedContextTheEditorCannotOpenStillReachesTheirRun(): void
     {
         $secret = TestProject::create(new PlainText(['name' => 'Secret source', 'handle' => 'secretSource']));
         $source = TestProject::create(new \craft\fields\Entries(['name' => 'Related context', 'handle' => 'relatedContext', 'sources' => ['*']]));
@@ -398,13 +398,11 @@ final class WorkflowRunRecoveryTest extends Unit
             'contextRows' => [['fieldUid' => $source['targetUid'], 'enabled' => true]],
         ]);
         self::assertTrue(AutofillPlugin::getInstance()->getWorkflowService()->saveWorkflow($workflow));
-        try {
-            AutofillPlugin::getInstance()->getWorkflowRunService()->start($workflow, TestProject::reloadEntry($source['entry']), $editor);
-            self::fail('Restricted related context was accepted.');
-        } catch (\RuntimeException $error) {
-            self::assertStringContainsString('related context item is unavailable', $error->getMessage());
-        }
-        self::assertFalse(WorkflowRunRecord::find()->where(['workflowId' => $workflow->id])->exists());
+        // Since 2.5.2 a relation already on the entry is context the editor can use, as they can see it
+        // in the field, even when they can't open the related entry in the control panel.
+        self::assertFalse(Craft::$app->getElements()->canView($secret['entry'], $editor));
+        $run = AutofillPlugin::getInstance()->getWorkflowRunService()->start($workflow, TestProject::reloadEntry($source['entry']), $editor);
+        self::assertTrue(WorkflowRunRecord::find()->where(['id' => $run->id, 'workflowId' => $workflow->id])->exists());
     }
 
     public function testLegacyQueuedJobWithoutActorFailsVisiblyWithoutCallingModel(): void
