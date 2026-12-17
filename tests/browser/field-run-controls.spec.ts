@@ -383,11 +383,12 @@ for (const [label, width, height] of [['desktop', 1280, 900], ['phone', 390, 844
     await main.click();
     await releaseQueue();
     await closeReview();
-    const decide = page.waitForResponse(response => /workflow-run(?:\/|%2F)(?:status|decide)/.test(response.url()));
     await main.click();
     await expect(modal).toHaveJSProperty('open', true);
+    // Accepting the last suggestion reloads the editor. Wait for the new document before starting another run.
+    const accepted = page.waitForEvent('framenavigated', { predicate: frame => frame === page.mainFrame() });
     await modal.locator('[data-autofill-accept]').click();
-    await decide;
+    await accepted;
     await page.waitForLoadState('networkidle');
     await main.click();
     await releaseQueue();
@@ -427,6 +428,8 @@ test('the busy spinner stops for reduced motion', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await login(page);
   await page.goto(fixture().editorPath);
+  // Let the initial current-run request set the button state before forcing the busy look.
+  await page.waitForLoadState('networkidle');
   const main = fieldRuntime(page).locator('[data-autofill-generate]');
   await main.evaluate(node => { node.dataset.autofillLook = 'busy'; });
   const spinner = main.locator('[data-autofill-icon="busy"]');
