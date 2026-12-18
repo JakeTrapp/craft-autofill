@@ -23,6 +23,8 @@ use jtdev\craftautofill\models\ai\AiModelConfig;
 use jtdev\craftautofill\services\ai\AutofillFieldConfigBuilder;
 use jtdev\craftautofill\services\assets\AssetInputService;
 use jtdev\craftautofill\services\fields\FieldValuePresence;
+use jtdev\craftautofill\services\fields\adapters\SeomaticFieldAdapter;
+use jtdev\craftautofill\reviewkit\comparison\ComparisonBuilder;
 use RuntimeException;
 use Throwable;
 
@@ -339,6 +341,79 @@ class WorkflowRuntimeService extends Component
     public function apply(AutofillField $definition, ElementInterface $element, array $suggestion, ?User $actor = null): array
     {
         return $this->withActor($actor, fn(): array => $this->applyForActor($definition, $element, $suggestion, $actor), $element);
+    }
+
+    /**
+     * Builds the review dialog’s side-by-side comparison of the saved value and the suggestion. Every suggestion gets
+     * one, so the reviewer can always see what would change. The suggestion is applied to a copy of the element in
+     * memory; nothing is saved.
+     *
+     * @return array<string, mixed>|null Null only when the suggestion has no value.
+     */
+    public function comparison(ElementInterface $element, array $suggestion, ?User $actor = null): ?array
+    {
+        if (!array_key_exists('value', $suggestion)) {
+            return null;
+        }
+
+        $uid = (string)($suggestion['targetFieldUid'] ?? '');
+        $value = $suggestion['value'];
+        $invalid = !empty($suggestion['validationErrors']);
+        $builder = new ComparisonBuilder();
+
+        try {
+            if (str_starts_with($uid, '__native__:')) {
+                $handle = substr($uid, strlen('__native__:'));
+                $current = $element->getAttributes([$handle])[$handle] ?? null;
+                $proposed = $invalid ? $value : $this->nativeValueForSuggestion($element, $handle, $value);
+                return in_array($handle, ['title', 'slug', 'alt'], true) ? $builder->text($current, $proposed) : $builder->value($current, $proposed);
+            }
+
+            $field = null;
+            foreach ($element->getFieldLayout()?->getCustomFields() ?? [] as $candidate) {
+                if ((string)($candidate->layoutElement->uid ?? $candidate->uid) === $uid) {
+                    $field = $candidate;
+                    break;
+                }
+            }
+            if ($field === null) {
+                return $builder->auto(null, $value) + ['currentUnavailable' => true];
+            }
+
+            return $this->withActor($actor, function() use ($builder, $element, $field, $value, $invalid): array {
+                $adapter = AutofillPlugin::getInstance()->getFieldAdapterService()->getAdapterForField($field);
+
+                // SEOmatic: compare each suggested SEO value with the saved one.
+                if ($adapter instanceof SeomaticFieldAdapter) {
+                    return $builder->group(array_map(static fn(array $row): array => [
+                        'label' => $row['label'],
+                        'comparison' => $builder->text($row['current'], $row['suggested']),
+                    ], $adapter->comparisonValues($field, $element, $value)));
+                }
+
+                // Addresses: one line per address. Normalizing address edits can create nested drafts, so the
+                // suggestion isn't applied to a copy.
+                if ($field instanceof Addresses) {
+                    $saved = $element->getFieldValue($field->handle);
+                    $current = $saved instanceof \craft\elements\db\ElementQueryInterface ? (clone $saved)->status(null)->all() : [];
+                    $rows = $adapter !== null ? $adapter->normalizeSuggestion($field, $value) : $value;
+                    return $builder->addresses($current, is_array($rows) ? $rows : []);
+                }
+
+                // Invalid suggestions can’t be applied, so show the raw value against the saved one.
+                if ($invalid || $adapter === null) {
+                    return $builder->auto($field->serializeValue($element->getFieldValue($field->handle), $element), $value);
+                }
+
+                $candidate = clone $element;
+                $candidate->setFieldValue($field->handle, $element->getFieldValue($field->handle));
+                $adapter->applySuggestionToEntry($field, $candidate, $value);
+                return $builder->field($field, $element, $candidate);
+            });
+        } catch (Throwable $exception) {
+            Craft::warning("Autofill could not compare a suggestion: {$exception->getMessage()}", __METHOD__);
+            return $builder->auto(null, $value) + ['currentUnavailable' => true];
+        }
     }
 
     public function matchesSavedValue(ElementInterface $element, array $suggestion, ?User $actor = null): bool

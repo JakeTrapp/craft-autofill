@@ -156,16 +156,19 @@ test('create workflow, configure field, generate, review, and persist', async ({
   const inlineRuntime = workflowRuntimes.first();
   await inlineRuntime.locator('[data-autofill-generate]').click();
   // A run started from the field opens its review by itself once it is ready.
-  const modal = page.locator('[data-autofill-review-modal]:not([hidden])');
+  const modal = page.locator('[data-rk-modal]:not([hidden])');
   await expect(modal).toHaveCount(1, { timeout: 30000 });
   await expect(inlineRuntime.locator('[data-autofill-generate]')).toHaveText(/^\s*Review results\s*\d*\s*$/);
   await expect(modal).toHaveJSProperty('open', true);
   await expectCurrentReview(modal, reviewRows[0], 0, reviewRows.length);
+  // The review highlights changes, so the kit offers its side-by-side view.
+  await expect(modal.locator('[data-rk-side-by-side]')).toBeVisible();
+  await expect(modal.locator('[data-rk-accept-all]')).toBeHidden();
   await expect(title).toHaveValue('Browser E2E updated title');
   fs.mkdirSync('tests/browser/artifacts', { recursive: true });
   await page.screenshot({ path: 'tests/browser/artifacts/entry-workflow-review.png', fullPage: true });
   const inlineReload = page.waitForEvent('framenavigated', { predicate: frame => frame === page.mainFrame() });
-  await modal.locator('[data-autofill-close]').click();
+  await modal.locator('[data-rk-close]').click();
   await inlineReload;
   await expect(title).toHaveValue('Browser E2E updated title');
 
@@ -181,13 +184,13 @@ test('create workflow, configure field, generate, review, and persist', async ({
   await sidebarRuntime.locator('[data-autofill-toggle]').click();
   await expect(sidebarRuntime.locator('[data-autofill-sidebar-body]')).toBeHidden();
   await sidebarRuntime.locator('[data-autofill-generate]').click();
-  const sidebarModal = page.locator('[data-autofill-review-modal]:not([hidden])');
+  const sidebarModal = page.locator('[data-rk-modal]:not([hidden])');
   await expect(sidebarModal).toHaveCount(1);
   await expect(sidebarModal).toHaveJSProperty('open', true);
   const sidebarReload = page.waitForEvent('framenavigated', { predicate: frame => frame === page.mainFrame() });
   for (let index = 0; index < reviewRows.length; index++) {
     await expectCurrentReview(sidebarModal, reviewRows[index], index, reviewRows.length);
-    await sidebarModal.locator('[data-autofill-accept]').click();
+    await sidebarModal.locator('[data-rk-accept]').click();
   }
   await sidebarReload;
 
@@ -212,21 +215,21 @@ test('create workflow, configure field, generate, review, and persist', async ({
 });
 
 async function expectCurrentReview(modal: import('@playwright/test').Locator, field: { name: string }, index: number, total: number) {
-  await expect(modal.locator('[data-autofill-review-status]')).toHaveText(`${index + 1} of ${total}`);
-  await expect(modal.locator('[data-autofill-review-field]')).toContainText(field.name);
-  const editor = modal.locator('[data-autofill-review-editor]');
+  await expect(modal.locator('[data-rk-status]')).toHaveText(`${index + 1} of ${total}`);
+  await expect(modal.locator('[data-rk-field]')).toContainText(field.name);
+  const editor = modal.locator('[data-rk-editor]');
   if (field.name === 'Browser enabled') {
-    await expect(editor.locator('[data-autofill-review-input="lightswitch"]')).toHaveAttribute('aria-checked', 'true');
+    await expect(editor.locator('[data-rk-input="lightswitch"]')).toHaveAttribute('aria-checked', 'true');
   } else if (field.name === 'Browser status') {
-    await expect(editor.locator('select[data-autofill-review-input="dropdown"]')).toHaveValue('ready');
+    await expect(editor.locator('select[data-rk-input="dropdown"]')).toHaveValue('ready');
   } else if (field.name === 'Browser table') {
-    await expect(editor.locator('[data-autofill-review-input="table-preview"]')).toContainText('Fixture table value');
+    await expect(editor.locator('[data-rk-input="table-preview"]')).toContainText('Fixture table value');
   } else if (field.name === 'Browser JSON') {
-    await expect(editor.locator('textarea[data-autofill-review-input="textarea"]')).toHaveValue(/"nested"\s*:\s*\{\s*"valid"\s*:\s*true\s*\}/);
+    await expect(editor.locator('textarea[data-rk-input="textarea"]')).toHaveValue(/"nested"\s*:\s*\{\s*"valid"\s*:\s*true\s*\}/);
   } else if (field.name === 'Browser rich text') {
-    await expect(editor.locator('[data-autofill-review-input="richtext"]')).toContainText('Fixture generated value for Browser rich text');
+    await expect(editor.locator('[data-rk-input="richtext"]')).toContainText('Fixture generated value for Browser rich text');
   } else {
-    await expect(editor.locator('textarea[data-autofill-review-input="textarea"], input[data-autofill-review-input="text"]')).toHaveValue(/Fixture generated value/);
+    await expect(editor.locator('textarea[data-rk-input="textarea"], input[data-rk-input="text"]')).toHaveValue(/Fixture generated value/);
   }
 }
 
@@ -241,18 +244,18 @@ test('asset workflow generates and persists alt text and caption', async ({ page
   const assetInstanceId = await assetRuntime.getAttribute('data-autofill-instance-id');
   await assetRuntime.locator('[data-autofill-generate]').click();
 
-  const modal = page.locator(`[data-autofill-review-modal][data-autofill-instance-id="${assetInstanceId}"]`);
+  const modal = page.locator(`[data-rk-modal][data-rk-instance-id="${assetInstanceId}"]`);
   await expect(modal).toHaveJSProperty('open', true, { timeout: 30000 });
   await expect(assetRuntime.locator('[data-autofill-generate]')).toHaveText(/^\s*Review results\s*\d*\s*$/);
-  await expect(modal.locator('[data-autofill-review-field]')).toContainText(/alt/i);
-  await expect(modal.locator('[data-autofill-review-editor] textarea, [data-autofill-review-editor] input').first()).toHaveValue(/Fixture generated value/);
+  await expect(modal.locator('[data-rk-field]')).toContainText(/alt/i);
+  await expect(modal.locator('[data-rk-editor] textarea, [data-rk-editor] input').first()).toHaveValue(/Fixture generated value/);
   fs.mkdirSync('tests/browser/artifacts', { recursive: true });
   await page.screenshot({ path: 'tests/browser/artifacts/asset-workflow-review.png', fullPage: true });
-  await modal.locator('[data-autofill-accept]').click();
-  await expect(modal.locator('[data-autofill-review-field]')).toContainText(/caption/i);
-  await expect(modal.locator('[data-autofill-review-editor] textarea, [data-autofill-review-editor] input').first()).toHaveValue(/Fixture generated value/);
+  await modal.locator('[data-rk-accept]').click();
+  await expect(modal.locator('[data-rk-field]')).toContainText(/caption/i);
+  await expect(modal.locator('[data-rk-editor] textarea, [data-rk-editor] input').first()).toHaveValue(/Fixture generated value/);
   const assetReload = page.waitForEvent('framenavigated', { predicate: frame => frame === page.mainFrame() });
-  await modal.locator('[data-autofill-accept]').click();
+  await modal.locator('[data-rk-accept]').click();
   await assetReload;
   await expect(modal).toBeHidden();
 
@@ -304,7 +307,7 @@ test('does not start a workflow when Craft rejects the save-first request', asyn
   await expect(page).toHaveURL(data.editorPath);
   await expect.poll(() => saveRequests).toBe(1);
   expect(generateRequests).toBe(0);
-  await expect(page.locator('[data-autofill-review-modal]:not([hidden])')).toHaveCount(0);
+  await expect(page.locator('[data-rk-modal]:not([hidden])')).toHaveCount(0);
 });
 
 test('non-admin entry editor cannot open workflow management', async ({ page }) => {
@@ -393,27 +396,27 @@ test('mixed invalid results can be corrected or skipped without losing valid sug
   await expect(sidebar.locator('[data-autofill-toggle][aria-expanded="true"]')).toHaveCount(1);
   await runtime.locator('[data-autofill-user-prompt]').fill('AUTOFILL_EDGE_REVIEW_FIXTURE');
   await runtime.locator('[data-autofill-generate]').click();
-  const modal = page.locator('[data-autofill-review-modal]:not([hidden])');
+  const modal = page.locator('[data-rk-modal]:not([hidden])');
   await expect(modal).toHaveCount(1, { timeout: 30000 });
   await expect(runtime.locator('[data-autofill-generate]')).toHaveText('Review');
-  await expect(modal.locator('[data-autofill-review-errors]')).toContainText('not valid');
-  await expect(modal.locator('[data-autofill-review-raw-value]')).toContainText('unexpected');
-  await expect(modal.locator('[data-autofill-accept]')).toBeDisabled();
+  await expect(modal.locator('[data-rk-errors]')).toContainText('not valid');
+  await expect(modal.locator('[data-rk-raw-value]')).toContainText('unexpected');
+  await expect(modal.locator('[data-rk-accept]')).toBeDisabled();
   await page.screenshot({ path: 'tests/browser/artifacts/review-invalid-editable.png', fullPage: true });
-  await modal.locator('[data-autofill-review-editor] textarea').fill('Editor corrected this summary.');
-  await expect(modal.locator('[data-autofill-accept]')).toHaveText('Check & apply');
-  await modal.locator('[data-autofill-accept]').click();
-  await expect(modal.locator('[data-autofill-review-field]')).toContainText('Browser status');
-  await expect(modal.locator('[data-autofill-accept]')).toBeEnabled();
+  await modal.locator('[data-rk-editor] textarea').fill('Editor corrected this summary.');
+  await expect(modal.locator('[data-rk-accept]')).toHaveText('Check & apply');
+  await modal.locator('[data-rk-accept]').click();
+  await expect(modal.locator('[data-rk-field]')).toContainText('Browser status');
+  await expect(modal.locator('[data-rk-accept]')).toBeEnabled();
   await page.screenshot({ path: 'tests/browser/artifacts/review-valid-sibling.png', fullPage: true });
-  await modal.locator('[data-autofill-accept]').click();
-  await expect(modal.locator('[data-autofill-review-field]')).toContainText('Browser table');
-  await expect(modal.locator('[data-autofill-review-errors]')).toContainText('read-only');
-  await expect(modal.locator('[data-autofill-review-raw-value]')).toContainText('not a number');
-  await expect(modal.locator('[data-autofill-accept]')).toBeDisabled();
-  await expect(modal.locator('[data-autofill-review-editor] textarea, [data-autofill-review-editor] input')).toHaveCount(0);
+  await modal.locator('[data-rk-accept]').click();
+  await expect(modal.locator('[data-rk-field]')).toContainText('Browser table');
+  await expect(modal.locator('[data-rk-errors]')).toContainText('read-only');
+  await expect(modal.locator('[data-rk-raw-value]')).toContainText('not a number');
+  await expect(modal.locator('[data-rk-accept]')).toBeDisabled();
+  await expect(modal.locator('[data-rk-editor] textarea, [data-rk-editor] input')).toHaveCount(0);
   await page.screenshot({ path: 'tests/browser/artifacts/review-invalid-readonly.png', fullPage: true });
-  await modal.locator('[data-autofill-close]').click();
+  await modal.locator('[data-rk-close]').click();
   await expect(page.locator(`[name="fields[${data.targetFieldHandle}]"]`).first()).toHaveValue('Editor corrected this summary.');
   const dropdown = data.outputFields.find(field => field.name === 'Browser status')!;
   await expect(page.locator(`select[name="fields[${dropdown.handle}]"]`)).toHaveValue('base64:cXVldWVk');
@@ -489,11 +492,11 @@ test('bulk asset generation persists results and supports review from the inbox'
   await row.getByRole('cell', { name: 'Browser asset workflow', exact: true }).click();
   // Inbox links open the real asset editor and its review immediately.
   await expect(page).toHaveURL(new RegExp(data.bulkAsset.path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?:\\?|$)'));
-  const modal = page.locator('[data-autofill-review-modal]:not([hidden])');
+  const modal = page.locator('[data-rk-modal]:not([hidden])');
   await expect(modal).toHaveJSProperty('open', true);
   await expect(page).not.toHaveURL(/autofillRun=/);
   const closeReload = page.waitForEvent('framenavigated', { predicate: frame => frame === page.mainFrame() });
-  await modal.locator('[data-autofill-close]').click();
+  await modal.locator('[data-rk-close]').click();
   await closeReload;
   await expect(modal).toHaveCount(0);
   const runtime = page.locator('[data-autofill-runtime]').first();
@@ -505,11 +508,11 @@ test('bulk asset generation persists results and supports review from the inbox'
     rejectedSecurityToken = true;
     await route.fulfill({ status: 400, json: { message: 'Unable to verify your data submission.' } });
   }, { times: 1 });
-  await modal.locator('[data-autofill-reject]').click();
-  await expect(modal.locator('[data-autofill-review-field]')).toContainText(/caption/i);
+  await modal.locator('[data-rk-reject]').click();
+  await expect(modal.locator('[data-rk-field]')).toContainText(/caption/i);
   expect(rejectedSecurityToken).toBe(true);
   const reload = page.waitForEvent('framenavigated', { predicate: frame => frame === page.mainFrame() });
-  await modal.locator('[data-autofill-accept]').click();
+  await modal.locator('[data-rk-accept]').click();
   await reload;
   await expect(page.locator('#thumb-container img').first()).toHaveAttribute('alt', originalAlt ?? '');
   await expect(page.locator(`[name="fields[${data.assetCaptionFieldHandle}]"]`).first()).toHaveValue(/Fixture generated value/);
@@ -631,7 +634,7 @@ test('archived workflow leaves pending review available from the original conten
   await expect(recovery).toHaveCount(1);
   await expect(recovery.locator('[data-autofill-generate]')).toHaveText('Review');
   await recovery.locator('[data-autofill-generate]').click();
-  await expect(page.locator('[data-autofill-review-modal]:not([hidden])')).toHaveJSProperty('open', true);
+  await expect(page.locator('[data-rk-modal]:not([hidden])')).toHaveJSProperty('open', true);
   await page.screenshot({ path: 'tests/browser/artifacts/archived-workflow-review.png', fullPage: true });
   await page.goto(`/admin/autofill/workflows/edit/${config.workflowHandle}`);
   await page.getByRole('button', { name: 'Workflow actions' }).click();
@@ -663,12 +666,12 @@ test('mixed automatic results refresh saved fields while manual results remain p
   const runtime = page.locator(`[data-autofill-runtime][data-autofill-config*='"workflowHandle":"${data.protectedWorkflowHandle}"']`);
   await runtime.locator('[data-autofill-generate]').click();
   // The automatic field reloads the editor once; the review for the manual field still opens by itself.
-  const modal = page.locator('[data-autofill-review-modal]:not([hidden])');
+  const modal = page.locator('[data-rk-modal]:not([hidden])');
   await expect(modal).toHaveJSProperty('open', true, { timeout: 30000 });
   await expect(runtime.locator('[data-autofill-generate]')).toHaveText('Review');
   await expect(target).toHaveValue('Fixture generated value for Browser generated summary');
-  await expect(modal.locator('[data-autofill-review-status]')).toHaveText('1 of 1');
-  await expect(modal.locator('[data-autofill-review-field]')).toHaveText('Title');
+  await expect(modal.locator('[data-rk-status]')).toHaveText('1 of 1');
+  await expect(modal.locator('[data-rk-field]')).toHaveText('Title');
 });
 
 test('sidebar regenerate opens the review when ready, but a reload during the run does not', async ({ page }) => {
@@ -679,7 +682,7 @@ test('sidebar regenerate opens the review when ready, but a reload during the ru
   const sidebar = page.getByRole('region', { name: 'Autofill workflows' });
   const runtime = sidebar.locator(`[data-autofill-runtime][data-autofill-config*='"workflowHandle":"${data.protectedWorkflowHandle}"']`);
   const button = runtime.locator('[data-autofill-generate]');
-  const modal = page.locator('[data-autofill-review-modal]:not([hidden])');
+  const modal = page.locator('[data-rk-modal]:not([hidden])');
   await expect(button).toHaveText('Review');
   await expect(modal).toHaveCount(0);
 
@@ -689,10 +692,10 @@ test('sidebar regenerate opens the review when ready, but a reload during the ru
   };
   await regenerate();
   await expect(modal).toHaveJSProperty('open', true, { timeout: 30000 });
-  await expect(modal.locator('[data-autofill-review-field]')).toHaveText('Title');
+  await expect(modal.locator('[data-rk-field]')).toHaveText('Title');
   await expect(button).toHaveText('Review');
   const closeReload = page.waitForEvent('framenavigated', { predicate: frame => frame === page.mainFrame() });
-  await modal.locator('[data-autofill-close]').click();
+  await modal.locator('[data-rk-close]').click();
   await closeReload;
   await expect(button).toHaveText('Review');
   await expect(modal).toHaveCount(0);
@@ -763,11 +766,11 @@ for (const [label, width, height] of [['desktop', 1280, 900], ['phone', 390, 844
       await generate.scrollIntoViewIfNeeded();
     };
     // Runs started here open their review by itself when ready; closing it reloads the editor.
-    const modal = page.locator('[data-autofill-review-modal]:not([hidden])');
+    const modal = page.locator('[data-rk-modal]:not([hidden])');
     const closeAutoOpenedReview = async () => {
       await expect(modal).toHaveJSProperty('open', true, { timeout: 15000 });
       const reloaded = page.waitForEvent('framenavigated', { predicate: frame => frame === page.mainFrame() });
-      await modal.locator('[data-autofill-close]').click();
+      await modal.locator('[data-rk-close]').click();
       await reloaded;
       await page.waitForLoadState('networkidle');
       await reveal();
@@ -881,9 +884,9 @@ for (const [label, width, height] of [['desktop', 1280, 900], ['phone', 390, 844
 
     hold = false;
     await page.evaluate(() => (window as any).Craft.sendActionRequest('POST', 'queue/run'));
-    const modal = page.locator('[data-autofill-review-modal]:not([hidden])');
+    const modal = page.locator('[data-rk-modal]:not([hidden])');
     await expect(modal).toHaveJSProperty('open', true, { timeout: 30000 });
-    await expect(modal.locator('[data-autofill-review-field]')).toHaveText('Title');
+    await expect(modal.locator('[data-rk-field]')).toHaveText('Title');
     await expect(runtime.locator('[data-autofill-sidebar-state]')).toContainText('saved in the background');
     await expect(title).toHaveValue(`Unsaved edit during run (${label})`);
     await page.screenshot({ path: `docs/reviews/editor-experience/mixed-run-dirty-editor-${label}.png` });

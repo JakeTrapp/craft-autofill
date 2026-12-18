@@ -1,6 +1,11 @@
 (() => {
     // Starts the workflow run only after Craft confirms the element has been saved.
     const runtime = window.AutofillInputRuntime || {};
+    // The review dialog, its editors and the field locator come from src/reviewkit, the copy of review-kit shared with MCP Review.
+    const reviewKit = window.AutofillReviewKit;
+    for (const name of ['createReviewModal', 'focusMatchedField', 'hasMeaningfulExistingValue', 'findFieldInputByHandle', 'getInteractionAnchor', 'clearFieldHighlight']) {
+        runtime[name] ??= reviewKit[name];
+    }
     const pendingPrefix = 'autofill:pending-run:';
     const launcherStatePrefix = 'autofill:launcher-state:';
 
@@ -236,6 +241,9 @@
 
         const config = parseConfig(root);
         runtime.iconSvgActionUrl = String(config.iconSvgActionUrl || runtime.iconSvgActionUrl || '');
+        // The shared icon preview editor loads icons through Autofill's endpoint.
+        reviewKit.iconSvgActionUrl = runtime.iconSvgActionUrl;
+        reviewKit.fetchIconSvg = runtime.fetchIconSvg;
         const isTestMode = config.testMode !== false;
         const sidebarBody = root.querySelector('[data-autofill-sidebar-body]');
         const sidebarToggle = root.querySelector('[data-autofill-toggle]');
@@ -532,7 +540,8 @@
         const markReviewSeen = async () => {
             if (config.seenRunActionUrl && currentRun?.status === 'ready') await requestRun(config.seenRunActionUrl, { runId: currentRun.id });
         };
-        const reviewModal = runtime.createReviewModal({ applySuggestion: applySuggestionServer, rejectSuggestion: rejectSuggestionServer, focusMatchedField: runtime.focusMatchedField, instanceId: config.instanceId, fieldRoot: editorRoot, onFinish: markReviewSeen });
+        // The review shows each change against the current value (long text as a marked manuscript).
+        const reviewModal = runtime.createReviewModal({ applySuggestion: applySuggestionServer, rejectSuggestion: rejectSuggestionServer, focusMatchedField: runtime.focusMatchedField, instanceId: config.instanceId, fieldRoot: editorRoot, onFinish: markReviewSeen, launcherSelector: '[data-autofill-runtime]' });
         const setButtonDisabled = (button, disabled) => {
             if (button === generateButton) setMainDisabled(disabled);
             else button.disabled = disabled;

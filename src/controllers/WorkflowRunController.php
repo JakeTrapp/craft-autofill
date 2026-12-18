@@ -122,7 +122,11 @@ class WorkflowRunController extends Controller
             $prompt = (string)($body['userPrompt'] ?? '');
             $result = match ($action) {
                 'preview' => ['prompt' => $runtime->preview($definition, $element, $prompt)],
-                'normalize' => ['suggestions' => $runtime->normalizePreview((string)($body['rawResponse'] ?? ''), $definition, $element)],
+                'normalize' => ['suggestions' => array_map(
+                    // Include the side-by-side comparison, as reviews of saved runs do.
+                    static fn(array $suggestion): array => $suggestion + ['comparison' => $runtime->comparison($element, $suggestion)],
+                    $runtime->normalizePreview((string)($body['rawResponse'] ?? ''), $definition, $element),
+                )],
                 'apply' => ['applied' => $runtime->apply($definition, $element, is_array($body['suggestion'] ?? null) ? $body['suggestion'] : [])],
             };
             return $this->asJson(['success' => true, ...$result]);

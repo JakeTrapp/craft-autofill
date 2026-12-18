@@ -524,6 +524,9 @@ class WorkflowRunService extends Component
             }
             $suggestion['index'] = $index;
             $suggestion['canApply'] = $access->canUseField($workflow, $uid, $actor, $element, true);
+            if ($run->status === 'ready' && ($suggestion['state'] ?? '') === 'pending') {
+                $suggestion['comparison'] = $plugin->getWorkflowRuntimeService()->comparison($element, $suggestion, $actor);
+            }
             $suggestions[] = $suggestion;
         }
         $stale = $this->staleness($run, $workflow, $element);

@@ -110,6 +110,10 @@ final class WorkflowRunLifecycleTest extends Unit
             self::assertSame('Before Autofill', $entry->title);
             $payload = $service->payload($run, $actor);
             self::assertSame(['applied', 'pending'], array_column($payload['suggestions'], 'state'));
+            // Pending suggestions carry the saved and suggested values for the review kit; applied ones don't.
+            self::assertArrayNotHasKey('comparison', $payload['suggestions'][0]);
+            self::assertSame(['type' => 'text', 'current' => 'Before Autofill', 'suggested' => 'Review this title'], $payload['suggestions'][1]['comparison']);
+            self::assertSame('Before Autofill', TestProject::reloadEntry($fixture['entry'])->title, 'Building a comparison must not change the entry.');
             self::assertFalse($payload['stale']['context']);
             $entry->setFieldValue('backgroundTarget', 'Edited by a person after automatic application');
             self::assertTrue(Craft::$app->getElements()->saveElement($entry));

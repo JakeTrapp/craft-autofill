@@ -15,6 +15,8 @@
 - Candidate lists for Tags, Categories and Entries fields are read as titles only, with ordering and limits applied by the database, instead of loading every element. On 10,000 eligible tags, a Most popular list now takes about 125 ms and 64 KB instead of 720 ms and 46 MB.
 - Most popular counts above the limit are now rejected with a clear message when a workflow is saved, by the editor and by AI agents, instead of being lowered to 500 silently. When All reaches the limit, the model is told that the list is limited.
 - Candidate lists in prompts are written on one line, which makes large lists about a third smaller.
+- The Suggestion Review dialog now comes from the shared review kit that MCP Review also uses, copied into `src/reviewkit`. It now highlights what each suggestion changes: word changes in text, long text marked in place with next and previous change controls, added and removed relations, and table and JSON changes. A Side by side button shows the current and suggested values next to each other. Plugins and templates that targeted the dialog’s `data-autofill-review-*` attributes or `autofill-review-modal` classes should use `data-rk-*` and `rk-modal` instead.
+- Run results now include each pending suggestion’s current and suggested values, for a future change-highlighting view. The dialog doesn’t show them yet.
 
 ### Fixed
 

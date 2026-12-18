@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace jtdev\craftautofill\services\fields\adapters;
 
+use Craft;
 use craft\base\ElementInterface;
 use craft\base\FieldInterface;
 use nystudio107\seomatic\fields\SeoSettings;
@@ -145,6 +146,33 @@ class SeomaticFieldAdapter implements FieldAdapterInterface
             $this->normalizeSeoPatch($value),
             array_filter($sections ?? $this->resolveAllowedPromptSections($field)),
         );
+    }
+
+    /**
+     * Pairs each suggested SEO value with the one saved on the element, for the review dialog’s side-by-side view.
+     *
+     * @return list<array{label: string, current: string, suggested: string}>
+     */
+    public function comparisonValues(FieldInterface $field, ElementInterface $entry, mixed $value): array
+    {
+        $labels = [
+            'seoTitle' => Craft::t('autofill', 'SEO title'),
+            'siteNamePosition' => Craft::t('autofill', 'Site name position'),
+            'seoDescription' => Craft::t('autofill', 'SEO description'),
+            'seoKeywords' => Craft::t('autofill', 'SEO keywords'),
+        ];
+        $saved = $this->toArray($entry->getFieldValue((string)$field->handle));
+        $saved = is_array($saved['metaGlobalVars'] ?? null) ? $saved['metaGlobalVars'] : [];
+        $rows = [];
+        foreach ($this->normalizeSeoPatch($value) as $key => $suggested) {
+            $current = $saved[$key] ?? '';
+            $rows[] = [
+                'label' => $labels[$key] ?? $key,
+                'current' => is_scalar($current) ? (string)$current : (json_encode($current) ?: ''),
+                'suggested' => (string)$suggested,
+            ];
+        }
+        return $rows;
     }
 
     public function applySuggestionToEntry(FieldInterface $field, ElementInterface $entry, mixed $value): mixed

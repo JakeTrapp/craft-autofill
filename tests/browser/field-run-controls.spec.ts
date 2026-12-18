@@ -188,11 +188,11 @@ for (const [label, width, height] of [['desktop', 1280, 900], ['phone', 390, 844
     const live = root.locator('[data-autofill-live]');
     const line = root.locator('[data-autofill-run-status]');
     const note = root.locator('[data-autofill-run-note]');
-    const modal = page.locator('[data-autofill-review-modal]:not([hidden])');
+    const modal = page.locator('[data-rk-modal]:not([hidden])');
     const closeReview = async () => {
       await expect(modal).toHaveJSProperty('open', true, { timeout: 30000 });
       const reloaded = page.waitForEvent('framenavigated', { predicate: frame => frame === page.mainFrame() });
-      await modal.locator('[data-autofill-close]').click();
+      await modal.locator('[data-rk-close]').click();
       await reloaded;
       await page.waitForLoadState('networkidle');
     };
@@ -387,7 +387,7 @@ for (const [label, width, height] of [['desktop', 1280, 900], ['phone', 390, 844
     await expect(modal).toHaveJSProperty('open', true);
     // Accepting the last suggestion reloads the editor. Wait for the new document before starting another run.
     const accepted = page.waitForEvent('framenavigated', { predicate: frame => frame === page.mainFrame() });
-    await modal.locator('[data-autofill-accept]').click();
+    await modal.locator('[data-rk-accept]').click();
     await accepted;
     await page.waitForLoadState('networkidle');
     await main.click();

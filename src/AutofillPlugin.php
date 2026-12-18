@@ -87,6 +87,7 @@ class AutofillPlugin extends Plugin
     {
         parent::init();
 
+        \jtdev\craftautofill\reviewkit\ReviewKit::register();
         $this->attachEventHandlers();
 
         // Any code that creates an element query or loads Twig should be deferred until
