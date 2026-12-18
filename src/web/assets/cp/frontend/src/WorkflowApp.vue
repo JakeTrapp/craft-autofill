@@ -5,12 +5,13 @@ import HelpTip from './HelpTip.vue';
 import SortableFields from './SortableFields.vue';
 import NativeFieldPicker from './NativeFieldPicker.vue';
 
-type FieldOption = { iconSvg?: string; uid: string; name: string; handle?: string; adapter?: string; availableInLiteVersion?: boolean; contextOnly?: boolean; seomaticSections?: Record<string, boolean> };
+type FieldOption = { candidateStats?: { count: number; titleChars: number }; iconSvg?: string; uid: string; name: string; handle?: string; adapter?: string; availableInLiteVersion?: boolean; contextOnly?: boolean; seomaticSections?: Record<string, boolean> };
 type Workflow = {
   id: number | null; uid?: string; handle: string; name: string; description: string; scope: 'entry' | 'asset';
   entryTypeUid: string; volumeUid: string; modelConfigUid: string; globalPrompt: string;
   actionButtonLabel: string; showUserPromptInput: boolean; showOnSidebar: boolean;
   visibility?: 'private' | 'public'; archived?: boolean; canEdit?: boolean; processing?: boolean; canConfigureAutomatic?: boolean;
+  configManaged?: boolean; configPath?: string | null; canSaveToConfig?: boolean;
   rows: any[]; contextRows: any[];
 };
 const page = ref<HTMLElement>();
@@ -251,6 +252,29 @@ async function save() {
   } finally { busy.value = false; }
 }
 
+const canArchive = computed(() => opts.isAdmin && !!workflow.id && !workflow.configManaged && (!workflow.archived || opts.canRestore !== false));
+function onMenuSelect(event: CustomEvent) {
+  if (event.detail?.value === 'save-to-config') saveToConfig();
+  else toggleArchived();
+}
+
+// Development only: writes config/autofill/workflows/<handle>.yaml and locks this workflow.
+async function saveToConfig() {
+  if (busy.value || readOnly.value || !workflow.canSaveToConfig || !workflow.id) return;
+  const path = `config/autofill/workflows/${workflow.handle}.yaml`;
+  if (!window.confirm(`Save this workflow to ${path}?\n\nIt becomes read-only here. Deploy the file and run “php craft up” to apply it on other environments. Delete the file and run “php craft up” to edit it here again.`)) return;
+  await save();
+  if (status.value || Object.keys(errors.value).length) return;
+  busy.value = true;
+  try {
+    const result = await requestJson(opts.saveToConfigUrl, { id: workflow.id });
+    Object.assign(workflow, result.workflow);
+    (window.Craft as any)?.cp?.displayNotice(`Saved to ${path}.`);
+  } catch (error: any) {
+    status.value = error.message || 'Could not save this workflow to config.';
+  } finally { busy.value = false; }
+}
+
 async function toggleArchived() {
   if (busy.value || readOnly.value || !opts.isAdmin || !workflow.id) return;
   busy.value = true;
@@ -264,6 +288,43 @@ async function toggleArchived() {
   } finally { busy.value = false; }
 }
 
+// The site-wide candidate ceiling from config/autofill.php (relatedCandidateLimit); 0 means none.
+const candidateLimit: number = typeof opts.relatedCandidateLimit === 'number' ? opts.relatedCandidateLimit : 0;
+const numberFormat = new Intl.NumberFormat();
+function topNError(row: any) {
+  const value = Number(row.related?.topN);
+  if (Number.isInteger(value) && value >= 1 && (!candidateLimit || value <= candidateLimit)) return '';
+  return candidateLimit ? `Enter a whole number from 1 to ${numberFormat.format(candidateLimit)}.` : 'Enter a whole number of 1 or more.';
+}
+function candidateStats(row: any): { count: number; titleChars: number } | undefined {
+  return fields.value.find(field => field.uid === row.targetFieldUid)?.candidateStats;
+}
+function relatedHint(row: any) {
+  return row.related.mode === 'all'
+    ? 'All sends eligible titles alphabetically, up to the site’s limit. Best for small lists.'
+    : 'Most popular sends the titles used most often in this field, then others alphabetically. Best for large lists.';
+}
+function limitHint() {
+  return candidateLimit
+    ? `No more than ${numberFormat.format(candidateLimit)} titles are sent. Change this with relatedCandidateLimit in config/autofill.php (0 = no limit).`
+    : 'relatedCandidateLimit in config/autofill.php is 0, so every eligible title is sent.';
+}
+// A warning only for a known context window, and only when candidate titles could fill a quarter of it.
+// Tokens are estimated at about four characters each, so the share is rounded to the nearest 10%.
+function contextWarning(row: any) {
+  const stats = candidateStats(row);
+  const uid = workflow.modelConfigUid || opts.defaultModelConfigUid || '';
+  const model = (opts.modelConfigs || []).find((config: any) => config.uid === uid);
+  const window = Number(model?.contextWindow) || 0;
+  if (!stats || !stats.count || !window) return '';
+  const wanted = row.related.mode === 'all' ? (candidateLimit || stats.count) : Number(row.related.topN) || 0;
+  const titles = Math.min(stats.count, wanted);
+  const tokens = titles * (stats.titleChars / stats.count + 3) / 4;
+  const share = tokens / window;
+  if (share < 0.25) return '';
+  const percent = Math.min(100, Math.round(share * 10) * 10);
+  return `These ${numberFormat.format(titles)} candidate titles could use about ${percent}% of ${model.label || model.modelId}’s context window.`;
+}
 function updateValue(target: any, key: string, event: Event, numeric = false) {
   const value = (event.target as HTMLElement & { value?: string | number }).value;
   target[key] = numeric ? Number(value) : String(value ?? '');
@@ -275,15 +336,17 @@ function updateValue(target: any, key: string, event: Event, numeric = false) {
   <main ref="page" class="af-page af-editor">
       <Teleport to="#autofill-workflow-actions">
         <button type="button" class="btn submit" :disabled="busy || readOnly" @click="save">{{ busy ? 'Saving…' : 'Save workflow' }}</button>
-        <DropdownMenu v-if="opts.isAdmin && workflow.id && (!workflow.archived || opts.canRestore !== false)" placement="bottom-end" @pk-select="toggleArchived">
+        <DropdownMenu v-if="canArchive || workflow.canSaveToConfig" placement="bottom-end" @pk-select="onMenuSelect">
           <template #trigger><button type="button" class="btn action-btn" aria-label="Workflow actions" :disabled="busy || readOnly"></button></template>
-          <DropdownItem value="toggle-archive">{{ workflow.archived ? 'Restore workflow' : 'Archive workflow' }}</DropdownItem>
+          <DropdownItem v-if="workflow.canSaveToConfig" value="save-to-config">Save to config</DropdownItem>
+          <DropdownItem v-if="canArchive" value="toggle-archive">{{ workflow.archived ? 'Restore workflow' : 'Archive workflow' }}</DropdownItem>
         </DropdownMenu>
       </Teleport>
       <div v-if="status" class="af-banner af-banner--error" role="alert">{{ status }}</div>
       <div v-if="Object.keys(errors).length" class="af-banner af-banner--error" role="alert"><ul style="margin:0;padding-left:18px"><li v-for="(messages, attribute) in errors" :key="attribute">{{ messages.join(' ') }}</li></ul></div>
 
-      <p v-if="readOnly" class="notice">{{ workflow.processing ? 'This workflow is processing. Editing is available when generation finishes.' : 'You can view this workflow, but cannot edit it.' }}</p>
+      <p v-if="workflow.configManaged" class="notice af-label-line">Managed by a config file.<HelpTip label="About config-managed workflows" :text="`This workflow comes from ${workflow.configPath}. To change it, delete that file on your local site and run “php craft up”, make your changes here, then use Save to config again and deploy the file.`" /></p>
+      <p v-else-if="readOnly" class="notice">{{ workflow.processing ? 'This workflow is processing. Editing is available when generation finishes.' : 'You can view this workflow, but cannot edit it.' }}</p>
       <p v-if="workflow.archived" class="notice">This workflow is archived.<template v-if="opts.canRestore === false"> Autofill Lite can’t restore archived workflows.</template></p>
       <fieldset :disabled="readOnly" style="border:0;padding:0;margin:0;min-width:0">
       <section id="workflow-basics">
@@ -301,7 +364,7 @@ function updateValue(target: any, key: string, event: Event, numeric = false) {
       </section>
       <div class="af-builder" :class="`af-builder--${activePanel}`">
       <section class="af-card af-builder-panel" id="workflow-source" @click="selectPanel('context')" :class="{ 'af-panel--active': activePanel === 'context' }">
-        <div class="af-panel-header"><h2><button type="button" class="af-panel-tab" :aria-expanded="activePanel === 'context'" @click="selectPanel('context')"><svg class="af-role-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M10 5C7 3 4 3 2 4v12c2-1 5-1 8 1 3-2 6-2 8-1V4c-2-1-5-1-8 1Zm0 0v12" /></svg>Context <span class="af-field-count">{{ workflow.contextRows.length }}</span></button><HelpTip label="About context fields" text="These fields supply information to the model. Autofill does not change their values. Select a field to edit its instructions." /></h2><Button variant="secondary" :disabled="!currentScopeUid" @click="addContext">Add</Button></div>
+        <div class="af-panel-header"><h2><button type="button" class="af-panel-tab" :aria-expanded="activePanel === 'context'" @click="selectPanel('context')"><svg class="af-role-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M10 5C7 3 4 3 2 4v12c2-1 5-1 8 1 3-2 6-2 8-1V4c-2-1-5-1-8 1Zm0 0v12" /></svg>Context <span class="af-field-count">{{ workflow.contextRows.length }}</span></button><HelpTip label="About context fields" text="These fields supply information to the model. Autofill does not change their values. Select a field to edit its instructions." /></h2><Button variant="secondary" :disabled="readOnly || !currentScopeUid" @click="addContext">Add</Button></div>
         <p v-if="activePanel !== 'context' && workflow.globalPrompt?.trim()" class="af-shared-preview"><span>Shared instructions</span>{{ workflow.globalPrompt }}</p>
         <div v-show="activePanel === 'context'" class="af-shared-instructions"><Textarea class="af-control" label="Shared instructions (optional)" rows="2" :value="workflow.globalPrompt" placeholder="Shared tone, quality, or compliance instructions" @input="updateValue(workflow, 'globalPrompt', $event)"></Textarea><span v-if="rowError('globalPrompt')" class="af-error">{{ rowError('globalPrompt') }}</span></div>
 
@@ -339,7 +402,7 @@ function updateValue(target: any, key: string, event: Event, numeric = false) {
       </section>
 
       <section class="af-card af-builder-panel" id="workflow-outputs" @click="selectPanel('output')" :class="{ 'af-panel--active': activePanel === 'output' }">
-        <div class="af-panel-header"><h2><button type="button" class="af-panel-tab" :aria-expanded="activePanel === 'output'" @click="selectPanel('output')"><svg class="af-role-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m4 12 9-9 4 4-9 9-5 1 1-5Zm7-7 4 4M4 12l4 4" /></svg>Output fields <span class="af-field-count">{{ workflow.rows.length }}</span></button><HelpTip label="About output fields" text="Choose the fields Autofill will write, then give each one instructions. Drag the handles to reorder fields. Review and replacement rules are under Advanced." /></h2><Button variant="secondary" :disabled="!currentScopeUid" @click="addOutput">Add</Button></div>
+        <div class="af-panel-header"><h2><button type="button" class="af-panel-tab" :aria-expanded="activePanel === 'output'" @click="selectPanel('output')"><svg class="af-role-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m4 12 9-9 4 4-9 9-5 1 1-5Zm7-7 4 4M4 12l4 4" /></svg>Output fields <span class="af-field-count">{{ workflow.rows.length }}</span></button><HelpTip label="About output fields" text="Choose the fields Autofill will write, then give each one instructions. Drag the handles to reorder fields. Review and replacement rules are under Advanced." /></h2><Button variant="secondary" :disabled="readOnly || !currentScopeUid" @click="addOutput">Add</Button></div>
         <p v-if="!currentScopeUid" class="af-inline-note">Choose an entry type or asset volume in Basics to see its fields.</p>
         <SortableFields :items="workflow.rows" :locked="lockedOutputs" :readonly="readOnly" label="output" @reorder="(from, to) => workflow.rows.splice(to, 0, workflow.rows.splice(from, 1)[0])" @remove="index => workflow.rows.splice(index, 1)">
         <template #default="{ row, index }">
@@ -366,9 +429,12 @@ function updateValue(target: any, key: string, event: Event, numeric = false) {
                 <p v-if="!Object.values(seomaticSections(row.targetFieldUid)).some(Boolean)">Enable supported SEO sections in the SEOmatic field settings.</p>
               </div>
               <div v-if="canShowRelated(row)" class="af-grid" style="margin-top:14px">
-                <label><span class="af-label">Related selection</span><div class="select fullwidth"><select v-model="row.related.mode"><option value="topN">Top N</option><option value="all">All</option></select></div></label>
-                <div v-if="row.related.mode === 'topN'"><Input class="af-control" label="Top N" type="number" min="1" max="500" :value="row.related.topN" @input="updateValue(row.related, 'topN', $event, true)"></Input></div>
-                <Checkbox class="af-toggle" :checked="row.related.forceUseCurrentValues" @update:checked="row.related.forceUseCurrentValues = $event">Keep selected related items first</Checkbox>
+                <div><span class="af-label-line"><label class="af-label" :for="`af-related-mode-${index}`">Related selection</label><HelpTip label="About related selection" :text="relatedHint(row)" /></span><div class="select fullwidth"><select :id="`af-related-mode-${index}`" v-model="row.related.mode"><option value="topN">Most popular</option><option value="all">All</option></select></div></div>
+                <div v-if="row.related.mode === 'topN'"><span class="af-label-line"><label class="af-label" :for="`af-related-count-${index}`">Number of titles</label><HelpTip v-if="candidateLimit" label="About the title limit" :text="limitHint()" /></span><input :id="`af-related-count-${index}`" class="text fullwidth" type="number" min="1" :max="candidateLimit || undefined" :value="row.related.topN" @input="updateValue(row.related, 'topN', $event, true)"><span v-if="topNError(row)" class="af-error" role="alert">{{ topNError(row) }}</span><span v-else-if="candidateLimit" class="af-related-max">Max {{ numberFormat.format(candidateLimit) }}</span></div>
+                <div v-else><span class="af-label-line"><label class="af-label" :for="`af-related-count-${index}`">Number of titles</label><HelpTip label="About the title limit" :text="limitHint()" /></span><input :id="`af-related-count-${index}`" class="text fullwidth" type="text" readonly tabindex="-1" :value="candidateLimit ? `Up to ${numberFormat.format(candidateLimit)}` : 'Every title'"></div>
+                <Checkbox class="af-toggle af-related-keep" :checked="row.related.forceUseCurrentValues" @update:checked="row.related.forceUseCurrentValues = $event">Keep selected related items first</Checkbox>
+                <p v-if="opts.relatedCandidateLimitError" class="af-error" role="alert">{{ opts.relatedCandidateLimitError }}</p>
+                <p v-else-if="contextWarning(row)" class="af-related-warning" role="status">{{ contextWarning(row) }}</p>
               </div>
               <div v-if="adapterFor(row.targetFieldUid) === 'link'" class="af-card">
                 <strong>Link candidate scope</strong>

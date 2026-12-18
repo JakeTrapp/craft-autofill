@@ -8,10 +8,13 @@ use Craft;
 use craft\helpers\UrlHelper;
 use craft\helpers\Cp;
 use craft\models\EntryType;
+use craft\models\FieldLayout;
 use craft\models\Volume;
 use craft\web\Controller;
 use jtdev\craftautofill\AutofillPlugin;
 use jtdev\craftautofill\helpers\ErrorMessage;
+use jtdev\craftautofill\helpers\ModelContextWindow;
+use jtdev\craftautofill\services\fields\adapters\AbstractRelatedElementsFieldAdapter;
 use jtdev\craftautofill\models\Workflow;
 use Throwable;
 use yii\web\Response;
@@ -70,9 +73,10 @@ class WorkflowsController extends Controller
             'entryTypes' => $this->entryTypeOptions(),
             'volumes' => $this->volumeOptions(),
             'modelConfigs' => $this->modelConfigOptions(),
+            'defaultModelConfigUid' => AutofillPlugin::getInstance()->getSettings()->getDefaultModelConfigUid(),
             'imageTransforms' => $this->imageTransformOptions(),
             'isAdmin' => (bool)$actor->admin,
-        ]);
+        ] + $this->relatedCandidateLimitOption());
     }
 
     /** @param array<int, array<string, mixed>> $fields
@@ -120,7 +124,7 @@ class WorkflowsController extends Controller
                 }
                 return $this->asJson([
                     'success' => true,
-                    'fields' => $this->fieldPickerOptions(AutofillPlugin::getInstance()->getFieldDiscoveryService()->getSupportedVolumeFields($volume)),
+                    'fields' => $this->withCandidateStats($this->fieldPickerOptions(AutofillPlugin::getInstance()->getFieldDiscoveryService()->getSupportedVolumeFields($volume)), $volume->getFieldLayout()),
                     'metadataFields' => $this->assetMetadataOptions($volume),
                 ]);
             }
@@ -132,7 +136,7 @@ class WorkflowsController extends Controller
             }
             return $this->asJson([
                 'success' => true,
-                'fields' => $this->fieldPickerOptions(AutofillPlugin::getInstance()->getFieldDiscoveryService()->getSupportedEntryTypeFields($entryType)),
+                'fields' => $this->withCandidateStats($this->fieldPickerOptions(AutofillPlugin::getInstance()->getFieldDiscoveryService()->getSupportedEntryTypeFields($entryType)), $entryType->getFieldLayout()),
                 'metadataFields' => $this->assetMetadataOptions(),
             ]);
         } catch (Throwable $exception) {
@@ -201,6 +205,28 @@ class WorkflowsController extends Controller
         ]);
     }
 
+    public function actionSaveToConfig(): Response
+    {
+        $this->requireCpRequest();
+        $this->requirePostRequest();
+        $this->requireAcceptsJson();
+        $this->requireAdmin();
+
+        $plugin = AutofillPlugin::getInstance();
+        $id = filter_var(Craft::$app->getRequest()->getBodyParam('id'), FILTER_VALIDATE_INT);
+        $workflow = $id !== false && $id > 0 ? $plugin->getWorkflowService()->getById((int)$id) : null;
+        if (!$workflow instanceof Workflow) {
+            return $this->asJson(['success' => false, 'error' => 'Workflow could not be found.']);
+        }
+        try {
+            $plugin->getWorkflowConfigService()->saveToConfig($workflow, Craft::$app->getUser()->getIdentity());
+        } catch (Throwable $exception) {
+            Craft::error($exception->getMessage(), __METHOD__);
+            return $this->asJson(['success' => false, 'error' => ErrorMessage::forUser($exception, 'Could not save this workflow to config.')]);
+        }
+        return $this->asJson(['success' => true, 'workflow' => $this->workflowPayload($workflow)]);
+    }
+
     public function actionSetArchived(): Response
     {
         $this->requireCpRequest();
@@ -262,7 +288,10 @@ class WorkflowsController extends Controller
         $actor = Craft::$app->getUser()->getIdentity();
         $access = AutofillPlugin::getInstance()->getWorkflowAccess();
         return [
-            'canDelete' => (bool)$actor->admin || (!$workflow->adminManaged && $access->canView($workflow, $actor) && $access->can($actor, $access->owns($workflow, $actor) ? 'delete' : 'deleteOthers')),
+            'canDelete' => !$workflow->configManaged && ((bool)$actor->admin || (!$workflow->adminManaged && $access->canView($workflow, $actor) && $access->can($actor, $access->owns($workflow, $actor) ? 'delete' : 'deleteOthers'))),
+            'configManaged' => $workflow->configManaged,
+            'configPath' => $workflow->configManaged ? AutofillPlugin::getInstance()->getWorkflowConfigService()->relativePath($workflow->handle) : null,
+            'canSaveToConfig' => $workflow->id !== null && !$workflow->configManaged && !$workflow->archived && AutofillPlugin::getInstance()->getWorkflowConfigService()->canSaveToConfig($actor),
             'ownerName' => $workflow->ownerId ? (Craft::$app->getUsers()->getUserById($workflow->ownerId)?->getFriendlyName() ?? 'Former user') : 'Administrators',
             'visibility' => $workflow->visibility, 'ownerId' => $workflow->ownerId, 'adminManaged' => $workflow->adminManaged, 'archived' => $workflow->archived,
             'canEdit' => $workflow->id === null ? AutofillPlugin::getInstance()->getWorkflowAccess()->can(Craft::$app->getUser()->getIdentity(), 'create') : AutofillPlugin::getInstance()->getWorkflowAccess()->canEdit($workflow, Craft::$app->getUser()->getIdentity()),
@@ -337,7 +366,51 @@ class WorkflowsController extends Controller
         return array_values(array_map(static fn(array $row): array => [
             'uid' => (string)($row['uid'] ?? ''), 'label' => (string)($row['label'] ?? ''),
             'provider' => (string)($row['provider'] ?? ''), 'modelId' => (string)($row['modelId'] ?? ''),
+            'contextWindow' => ModelContextWindow::tokens((string)($row['provider'] ?? ''), (string)($row['modelId'] ?? '')),
         ], array_filter($rows, static fn(array $row): bool => trim((string)($row['uid'] ?? '')) !== '')));
+    }
+
+    /** @return array{relatedCandidateLimit: int|null, relatedCandidateLimitError?: string} */
+    private function relatedCandidateLimitOption(): array
+    {
+        try {
+            return ['relatedCandidateLimit' => AbstractRelatedElementsFieldAdapter::candidateLimit()];
+        } catch (\RuntimeException $error) {
+            return ['relatedCandidateLimit' => null, 'relatedCandidateLimitError' => $error->getMessage()];
+        }
+    }
+
+    /**
+     * Adds eligible candidate counts and title lengths to relation fields, for the editor's
+     * context-size estimate. A field whose query fails gets no stats rather than failing the list.
+     *
+     * @param array<int, array<string, mixed>> $fields
+     * @return array<int, array<string, mixed>>
+     */
+    private function withCandidateStats(array $fields, ?FieldLayout $layout): array
+    {
+        if ($layout === null) {
+            return $fields;
+        }
+        $byUid = [];
+        foreach ($layout->getCustomFields() as $field) {
+            $byUid[trim((string)($field->layoutElement->uid ?? '')) ?: (string)$field->uid] = $field;
+        }
+        $adapters = AutofillPlugin::getInstance()->getFieldAdapterService();
+        foreach ($fields as &$option) {
+            $field = $byUid[(string)($option['uid'] ?? '')] ?? null;
+            $adapter = $field ? $adapters->getAdapterForField($field) : null;
+            if (!$adapter instanceof AbstractRelatedElementsFieldAdapter) {
+                continue;
+            }
+            try {
+                $option['candidateStats'] = $adapter->candidateStats($field);
+            } catch (Throwable $error) {
+                Craft::warning('Could not count relation candidates: ' . $error->getMessage(), __METHOD__);
+            }
+        }
+        unset($option);
+        return $fields;
     }
 
     private function toBool(mixed $value): bool

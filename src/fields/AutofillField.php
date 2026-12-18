@@ -493,8 +493,8 @@ class AutofillField extends Field
             $mode = 'topN';
         }
 
-        $topN = (int)($config['topN'] ?? 25);
-        $topN = max(1, min(500, $topN));
+        // Not capped here: the site's relatedCandidateLimit caps it when candidates are read.
+        $topN = max(1, (int)($config['topN'] ?? 25));
 
         return [
             'mode' => $mode,

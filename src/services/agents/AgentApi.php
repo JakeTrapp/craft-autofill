@@ -18,6 +18,7 @@ use craft\models\Volume;
 use jtdev\craftautofill\AutofillPlugin;
 use jtdev\craftautofill\models\Workflow;
 use jtdev\craftautofill\records\WorkflowRunRecord;
+use jtdev\craftautofill\services\fields\adapters\AbstractRelatedElementsFieldAdapter;
 use RuntimeException;
 
 /**
@@ -161,7 +162,7 @@ class AgentApi extends Component
             'fields' => $fields,
             'imageTransforms' => array_values(array_map(static fn($transform): array => ['handle' => (string)$transform->handle, 'name' => (string)($transform->name ?: $transform->handle)], array_filter(Craft::$app->getImageTransforms()->getAllTransforms(), static fn($transform): bool => (bool)$transform->handle))),
             'optionGroups' => [
-                'related' => 'For relation fields (entries, categories, tags): mode "topN" sends the topN best-matching candidates to the AI, "all" sends every candidate; forceUseCurrentValues keeps already selected items first.',
+                'related' => $this->relatedOptionHelp(),
                 'assets' => 'For Assets fields used as context: includeFile sends the file itself (images) to the AI, maxFiles (1–20) limits how many, metadata lists which attributes to include (title, filename, alt, size, dateCreated, or a custom field handle). transform is the handle of a named image transform from imageTransforms to send instead of the original image (null or omitted sends the original); files the transform can’t apply to, such as PDFs and text files, are sent unchanged (SVGs and GIFs follow Craft’s transformSvgs and transformGifs settings).',
                 'link' => 'For Link fields: per link type (entry, category, asset), mode is "topN", "mostRecent", "all" or "none", with count.',
                 'seomatic' => 'For SEOmatic fields: includeSeoTitle, includeSiteNamePosition, includeSeoDescription and includeSeoKeywords choose which parts the AI suggests.',
@@ -232,6 +233,7 @@ class AgentApi extends Component
     public function updateWorkflow(User $actor, string $handle, array $input): array
     {
         $workflow = $this->viewableWorkflow($actor, $handle);
+        AutofillPlugin::getInstance()->getWorkflowService()->assertNotConfigManaged($workflow);
         if (!AutofillPlugin::getInstance()->getWorkflowAccess()->canEdit($workflow, $actor)) {
             throw new RuntimeException('You can’t edit this workflow.');
         }
@@ -557,6 +559,17 @@ class AgentApi extends Component
      * @param array<string, mixed> $row
      * @return array<string, mixed>
      */
+    private function relatedOptionHelp(): string
+    {
+        try {
+            $limit = AbstractRelatedElementsFieldAdapter::candidateLimit();
+            $ceiling = $limit > 0 ? sprintf('at most %d candidate titles (the site’s relatedCandidateLimit)', $limit) : 'every eligible candidate title (the site’s relatedCandidateLimit is 0, no limit)';
+        } catch (RuntimeException $error) {
+            $ceiling = $error->getMessage();
+        }
+        return sprintf('For relation fields (entries, categories, tags): mode "topN" (Most popular, default 25) sends the topN titles most often related in this field, filled with others alphabetically; "all" sends eligible titles alphabetically. Either sends %s; a larger topN is rejected. forceUseCurrentValues keeps already selected items first.', $ceiling);
+    }
+
     private function mergeOptions(array $row, mixed $options, string $adapter, string $handle): array
     {
         if ($options === null) {
@@ -576,7 +589,11 @@ class AgentApi extends Component
             if (!in_array($row['related']['mode'] ?? '', ['topN', 'all'], true)) {
                 throw new RuntimeException('related.mode must be "topN" or "all".');
             }
-            $row['related']['topN'] = max(1, min(500, (int)($row['related']['topN'] ?? 25)));
+            $relatedError = AbstractRelatedElementsFieldAdapter::relatedConfigError($row['related'], AbstractRelatedElementsFieldAdapter::candidateLimit());
+            if ($relatedError !== null) {
+                throw new RuntimeException(sprintf('related.topN for “%s”: %s', $handle, $relatedError));
+            }
+            $row['related']['topN'] = (int)($row['related']['topN'] ?? AbstractRelatedElementsFieldAdapter::DEFAULT_TOP_N);
             $row['related']['forceUseCurrentValues'] = (bool)($row['related']['forceUseCurrentValues'] ?? false);
         }
         foreach (['entry', 'category', 'asset'] as $type) {
@@ -685,6 +702,7 @@ class AgentApi extends Component
             'archived' => $workflow->archived,
             'owner' => $owner?->getName(),
             'adminManaged' => $workflow->adminManaged,
+            'managedByConfig' => $workflow->configManaged,
             'youCan' => [
                 'edit' => $access->canEdit($workflow, $actor),
                 'run' => !$workflow->archived && $access->can($actor, 'run'),

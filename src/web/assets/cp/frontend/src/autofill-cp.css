@@ -261,3 +261,9 @@ pk-tooltip.af-tooltip::part(content)::after { background: var(--white, #fff); }
 
 .af-share-switch::part(base) { align-items: center; gap: 6px; }
 .af-share-switch::part(label) { font-size: 13px; line-height: 18px; }
+
+/* Relation candidate scope: a one-line hint, and a context-size warning only when it matters. */
+.af-grid > .af-related-keep, .af-grid > .af-related-warning, .af-grid > .af-error { grid-column: 1 / -1; margin: 0; }
+.af-related-max { display: block; margin-top: 4px; color: var(--af-muted); font-size: 12px; }
+.af-grid input[readonly] { background: var(--af-surface-muted, #f3f5f7); color: var(--af-muted); cursor: default; }
+.af-related-warning { padding: 8px 10px; border-left: 3px solid var(--af-attention, #926000); background: var(--af-attention-soft, #fff8e8); color: #5c3f00; font-size: 13px; line-height: 1.5; border-radius: 3px; }

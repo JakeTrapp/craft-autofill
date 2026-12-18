@@ -6,6 +6,9 @@
 {% set options = {
     screen: 'editor', workflow: workflow, entryTypes: entryTypes, volumes: volumes, modelConfigs: modelConfigs,
     imageTransforms: imageTransforms ?? [],
+    defaultModelConfigUid: defaultModelConfigUid ?? null,
+    relatedCandidateLimit: relatedCandidateLimit ?? null,
+    relatedCandidateLimitError: relatedCandidateLimitError ?? null,
     isAdmin: isAdmin,
     canRestore: craft.app.plugins.getPlugin('autofill').isProEdition(),
     listUrl: url('autofill/workflows'),
@@ -13,6 +16,7 @@
     fieldsUrl: actionUrl('autofill/workflows/fields'),
     saveUrl: actionUrl('autofill/workflows/save'),
     archiveUrl: actionUrl('autofill/workflows/set-archived'),
+    saveToConfigUrl: actionUrl('autofill/workflows/save-to-config'),
 } %}
 {% block actionButton %}
     <div id="autofill-workflow-actions"></div>

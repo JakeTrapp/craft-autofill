@@ -12,11 +12,44 @@ use jtdev\craftautofill\AutofillPlugin;
 use jtdev\craftautofill\fields\AutofillField;
 use jtdev\craftautofill\models\Workflow;
 use jtdev\craftautofill\records\WorkflowRecord;
+use jtdev\craftautofill\services\fields\adapters\AbstractRelatedElementsFieldAdapter;
 use RuntimeException;
 use Throwable;
 
 class WorkflowService extends Component
 {
+    /** Set only while a config deploy writes a managed workflow. */
+    private bool $deploying = false;
+
+    public static function lockedMessage(string $handle): string
+    {
+        return sprintf('This workflow is managed by config/autofill/workflows/%s.yaml. Change that file on development and deploy it, or delete the file and run `php craft up` to edit it here.', $handle);
+    }
+
+    public function assertNotConfigManaged(?Workflow $workflow): void
+    {
+        if ($workflow?->configManaged && !$this->deploying) {
+            throw new RuntimeException(self::lockedMessage($workflow->handle));
+        }
+    }
+
+    /** Validates a definition read from a config file without saving it. */
+    public function validateDeployed(Workflow $workflow): bool
+    {
+        return $workflow->validate() && $this->validateConfiguration($workflow);
+    }
+
+    /** Saves a definition read from a config file; only WorkflowConfigService calls this. */
+    public function saveDeployed(Workflow $workflow): bool
+    {
+        $this->deploying = true;
+        try {
+            return $this->saveWorkflow($workflow, allowLiteOverLimit: true);
+        } finally {
+            $this->deploying = false;
+        }
+    }
+
     public function getByHandle(string $handle): ?Workflow
     {
         $handle = trim($handle);
@@ -38,6 +71,7 @@ class WorkflowService extends Component
     public function saveWorkflow(Workflow $workflow, bool $allowLiteOverLimit = false, ?User $actor = null): bool
     {
         $previous = $workflow->id !== null ? $this->getById($workflow->id) : null;
+        $this->assertNotConfigManaged($previous);
         if ($previous !== null) $this->assertNotProcessing($previous);
         if (!$allowLiteOverLimit) {
             $actor ??= Craft::$app->getUser()->getIdentity();
@@ -136,6 +170,7 @@ class WorkflowService extends Component
         $record = WorkflowRecord::findOne($id);
         if (!$record instanceof WorkflowRecord) return false;
 
+        $this->assertNotConfigManaged($this->modelFromRecord($record));
         $this->assertNotProcessing($this->modelFromRecord($record));
         if (!$archived && $record->archived && !$this->isProEdition()) {
             // Lite archives a workflow once it has run history, so restoring it would bypass the one-workflow limit.
@@ -154,6 +189,7 @@ class WorkflowService extends Component
 
         $definition = $this->getById($id);
         if ($definition === null) return false;
+        $this->assertNotConfigManaged($definition);
         $this->assertNotProcessing($definition);
         $actor = Craft::$app->getUser()->getIdentity();
         if ($actor !== null && !$actor->admin) {
@@ -284,6 +320,9 @@ class WorkflowService extends Component
                         $workflow->addError($attribute, 'Workflow behavior flags must be booleans.');
                     }
                 }
+                if (array_key_exists('prompt', $row) && $row['prompt'] !== null && !is_string($row['prompt'])) {
+                    $workflow->addError($attribute, sprintf('%s row %d: instructions must be text.', $attribute === 'rows' ? 'Output' : 'Context', $index + 1));
+                }
                 if (isset($row['assets']['includeFile']) && !is_bool($row['assets']['includeFile'])) {
                     $workflow->addError($attribute, 'File-content inclusion must be a boolean.');
                 }
@@ -302,6 +341,12 @@ class WorkflowService extends Component
                 $seen[$uid] = true;
                 if ($attribute === 'rows' && (trim((string)($row['prompt'] ?? '')) === '' || ($available[$uid]['contextOnly'] ?? false))) {
                     $workflow->addError('rows', sprintf('Output row %d needs instructions and an editable target field.', $index + 1));
+                }
+                if ($attribute === 'rows' && in_array($available[$uid]['adapter'] ?? null, ['categories', 'tags', 'entries'], true) && array_key_exists('related', $row)) {
+                    $relatedError = $this->relatedRowError($row['related']);
+                    if ($relatedError !== null) {
+                        $workflow->addError('rows', sprintf('Output row %d: %s', $index + 1, $relatedError));
+                    }
                 }
                 if (isset($row['assets'])) {
                     $max = $row['assets']['maxFiles'] ?? 3;
@@ -325,6 +370,19 @@ class WorkflowService extends Component
             if (!$found) { $workflow->addError('modelConfigUid', 'Select an enabled model configuration.'); }
         }
         return !$workflow->hasErrors();
+    }
+
+    private function relatedRowError(mixed $related): ?string
+    {
+        if (!is_array($related)) {
+            return 'Related selection must be an object.';
+        }
+        try {
+            $limit = AbstractRelatedElementsFieldAdapter::candidateLimit();
+        } catch (RuntimeException $error) {
+            return $error->getMessage();
+        }
+        return AbstractRelatedElementsFieldAdapter::relatedConfigError($related, $limit);
     }
 
     private function legacyWorkflowFromField(AutofillField $field): Workflow
@@ -379,6 +437,7 @@ class WorkflowService extends Component
             'actionButtonLabel' => (string)($record->actionButtonLabel ?? ''),
             'showUserPromptInput' => (bool)$record->showUserPromptInput,
             'showOnSidebar' => (bool)$record->showOnSidebar,
+            'configManaged' => WorkflowConfigService::isManagedMarker($record->sourceFieldUid),
             'rows' => $this->decodeRows($record->rowsJson),
             'contextRows' => $this->decodeRows($record->contextRowsJson),
         ]);

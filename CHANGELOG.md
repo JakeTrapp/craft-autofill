@@ -2,13 +2,23 @@
 
 ## Unreleased
 
-### Fixed
+### Added
 
-- Fixed an issue where a workflow run failed with “A required context field is unavailable to you.” when one of its context fields was hidden on the entry by a field layout condition based on the entry’s content, such as a field that only shows once the field before it has content. Context fields now ignore those conditions and send their saved value.
+- Added the `relatedCandidateLimit` config setting (default `1000`). It caps how many candidate titles a Tags, Categories or Entries output sends in both Most popular and All mode. Set it to `0` to remove the cap; an output’s own Most popular count, 25 by default, still applies.
+- Workflows can be saved to `config/autofill/workflows/<handle>.yaml` on development and deployed with `php craft up`. Deployed workflows are read-only until their file is removed. Added the `autofill/workflows/sync` command.
+- The workflow editor shows how many titles each relation option sends, and warns when the candidate list could use a large share of a known model’s context window.
 
 ### Changed
 
 - A context field the user can’t access, because of a field or tab user condition or an asset they can’t view, is now left out of the run instead of stopping it. The run goes ahead with the remaining context, or with just the prompt and output fields.
+- “Top N” is now called “Most popular”. When fewer titles than requested have been used in the field, the rest of the list is filled with other eligible titles alphabetically, instead of sending only the used ones.
+- Candidate lists for Tags, Categories and Entries fields are read as titles only, with ordering and limits applied by the database, instead of loading every element. On 10,000 eligible tags, a Most popular list now takes about 125 ms and 64 KB instead of 720 ms and 46 MB.
+- Most popular counts above the limit are now rejected with a clear message when a workflow is saved, by the editor and by AI agents, instead of being lowered to 500 silently. When All reaches the limit, the model is told that the list is limited.
+- Candidate lists in prompts are written on one line, which makes large lists about a third smaller.
+
+### Fixed
+
+- Fixed an issue where a workflow run failed with “A required context field is unavailable to you.” when one of its context fields was hidden on the entry by a field layout condition based on the entry’s content, such as a field that only shows once the field before it has content. Context fields now ignore those conditions and send their saved value.
 
 ## 2.5.2 - 2026-12-15
 

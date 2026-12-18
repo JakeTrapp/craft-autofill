@@ -68,6 +68,7 @@ class AutofillPlugin extends Plugin
                 'workflowRunService' => \jtdev\craftautofill\services\workflows\WorkflowRunService::class,
                 'workflowAccess' => \jtdev\craftautofill\services\permissions\WorkflowAccess::class,
                 'workflowService' => \jtdev\craftautofill\services\workflows\WorkflowService::class,
+                'workflowConfigService' => \jtdev\craftautofill\services\workflows\WorkflowConfigService::class,
                 'workflowRuntimeService' => \jtdev\craftautofill\services\workflows\WorkflowRuntimeService::class,
                 'aiRequestLogService' => AiRequestLogService::class,
                 'aiService' => AiService::class,
@@ -135,6 +136,11 @@ class AutofillPlugin extends Plugin
     public function getWorkflowService(): \jtdev\craftautofill\services\workflows\WorkflowService
     {
         return $this->get('workflowService');
+    }
+
+    public function getWorkflowConfigService(): \jtdev\craftautofill\services\workflows\WorkflowConfigService
+    {
+        return $this->get('workflowConfigService');
     }
 
     public function getWorkflowRuntimeService(): \jtdev\craftautofill\services\workflows\WorkflowRuntimeService
@@ -315,6 +321,12 @@ class AutofillPlugin extends Plugin
     private function attachEventHandlers(): void
     {
         $this->attachMcpHandlers();
+
+        // Workflow config files deploy with `php craft up`, after migrations and project config succeed.
+        Event::on(\craft\console\controllers\UpController::class, \yii\base\Controller::EVENT_AFTER_ACTION, function(\yii\base\ActionEvent $event): void {
+            if ($event->result !== \yii\console\ExitCode::OK || !$event->action->controller instanceof \yii\console\Controller) return;
+            $event->result = \jtdev\craftautofill\console\controllers\WorkflowsController::report($this->getWorkflowConfigService()->sync(), $event->action->controller);
+        });
 
         Event::on(\craft\services\UserPermissions::class, \craft\services\UserPermissions::EVENT_REGISTER_PERMISSIONS,
             static function(\craft\events\RegisterUserPermissionsEvent $event): void {

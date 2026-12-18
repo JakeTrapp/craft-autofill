@@ -25,6 +25,8 @@ class Workflow extends Model
     public string $actionButtonLabel = '';
     public bool $showUserPromptInput = true;
     public bool $showOnSidebar = false;
+    /** Managed by config/autofill/workflows/<handle>.yaml: read-only until the file is removed. */
+    public bool $configManaged = false;
 
     /** @var array<int, array<string, mixed>> */
     public array $rows = [];

@@ -134,11 +134,34 @@ class PromptBuilder extends Component
             Json::encode($activeContextRows, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES),
             '',
             'GENERATION_ROWS_JSON',
-            Json::encode($activeRows, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES),
+            self::encodeRows($activeRows),
             '',
             'RESPONSE_FORMAT_JSON',
             '{"suggestions":[{"fieldName":"example-target-field-uid","value":"..."}]}',
         ]);
+    }
+
+    /**
+     * Pretty-prints generation rows with each relation candidate list kept on one line, so
+     * long lists don't spend a line and its indentation per title.
+     *
+     * @param array<int|string, mixed> $rows
+     */
+    public static function encodeRows(array $rows): string
+    {
+        $token = 'autofill-candidates-' . bin2hex(random_bytes(6)) . '-';
+        $lists = [];
+        foreach ($rows as $index => $row) {
+            if (is_array($row) && is_array($row['fieldContract']['candidateTitles'] ?? null) && $row['fieldContract']['candidateTitles'] !== []) {
+                $lists[$token . count($lists)] = Json::encode(array_values($row['fieldContract']['candidateTitles']), JSON_UNESCAPED_SLASHES);
+                $rows[$index]['fieldContract']['candidateTitles'] = array_key_last($lists);
+            }
+        }
+        $json = Json::encode($rows, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+        foreach ($lists as $placeholder => $list) {
+            $json = str_replace('"' . $placeholder . '"', $list, $json);
+        }
+        return $json;
     }
 
     public function buildGenerationRequest(

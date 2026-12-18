@@ -17,6 +17,8 @@ class Settings extends Model
     public const MIN_QUEUE_PRIORITY = 1;
     /** Craft's default job priority. A higher number would put editor runs behind ordinary queue work. */
     public const MAX_QUEUE_PRIORITY = 1024;
+    /** Most candidate titles a Tags, Categories or Entries output sends in Most popular or All mode. */
+    public const DEFAULT_RELATED_CANDIDATE_LIMIT = 1000;
 
     public bool $testMode = false;
 
@@ -53,6 +55,14 @@ class Settings extends Model
     public bool $runEditorRunsImmediately = true;
 
     /**
+     * Most candidate titles a Tags, Categories or Entries output sends to the model, for both Most popular and
+     * All. 0 removes this ceiling (a Most popular count still applies). Set in config/autofill.php; there's no
+     * control panel setting. Kept untyped so an invalid config value is reported clearly instead of failing
+     * as a PHP type error; read it through getRelatedCandidateLimit().
+     */
+    public mixed $relatedCandidateLimit = self::DEFAULT_RELATED_CANDIDATE_LIMIT;
+
+    /**
      * @var array<int, array<string, mixed>>
      */
     public array $modelConfigs = [];
@@ -71,7 +81,42 @@ class Settings extends Model
             ['queuePriority', 'integer', 'min' => self::MIN_QUEUE_PRIORITY, 'max' => self::MAX_QUEUE_PRIORITY],
             ['maxOutputTokens', 'integer', 'min' => AiModelConfig::MIN_OUTPUT_TOKENS, 'max' => AiModelConfig::MAX_OUTPUT_TOKENS],
             ['modelConfigs', 'validateModelConfigs'],
+            ['relatedCandidateLimit', 'validateRelatedCandidateLimit', 'skipOnEmpty' => false],
         ];
+    }
+
+    /**
+     * The candidate ceiling for relation outputs: a whole number, 0 meaning no ceiling.
+     *
+     * @throws \RuntimeException with an actionable message when config/autofill.php sets an invalid value. A
+     *     RuntimeException, so Autofill shows the message to the person running or saving a workflow.
+     */
+    public function getRelatedCandidateLimit(): int
+    {
+        $error = self::relatedCandidateLimitError($this->relatedCandidateLimit);
+        if ($error !== null) {
+            throw new \RuntimeException($error);
+        }
+        return (int)$this->relatedCandidateLimit;
+    }
+
+    public function validateRelatedCandidateLimit(): void
+    {
+        $error = self::relatedCandidateLimitError($this->relatedCandidateLimit);
+        if ($error !== null) {
+            $this->addError('relatedCandidateLimit', $error);
+        }
+    }
+
+    /** Accepts whole numbers of 0 or more, as integers or digit strings (environment-style config values). */
+    public static function relatedCandidateLimitError(mixed $value): ?string
+    {
+        $valid = (is_int($value) && $value >= 0) || (is_string($value) && preg_match('/^\d{1,9}$/', trim($value)) === 1);
+        if ($valid) {
+            return null;
+        }
+        $shown = is_scalar($value) || $value === null ? var_export($value, true) : get_debug_type($value);
+        return sprintf('relatedCandidateLimit in config/autofill.php must be a whole number of 0 or more (0 means no limit). It is set to %s.', $shown);
     }
 
     public function getDefaultModelConfigUid(): ?string

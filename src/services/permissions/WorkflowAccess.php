@@ -137,6 +137,7 @@ class WorkflowAccess extends Component
 
     public function canEdit(Workflow $workflow, User $user): bool
     {
+        if ($workflow->configManaged) return false;
         if ($user->admin) return true;
         if ($workflow->adminManaged || $workflow->archived || !$this->canView($workflow, $user)) return false;
         return $this->can($user, $this->owns($workflow, $user) ? 'edit' : 'editOthers');

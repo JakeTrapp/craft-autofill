@@ -19,7 +19,8 @@ use yii\base\InvalidConfigException;
 
 abstract class AbstractRelatedElementsFieldAdapter implements FieldAdapterInterface
 {
-    private const ALL_MODE_CANDIDATE_CAP = 1000;
+    /** The default Most popular count, kept for existing workflows that never stored one. */
+    public const DEFAULT_TOP_N = 25;
 
     /** The element being autofilled, for selection conditions and the target site. */
     private static ?ElementInterface $referenceElement = null;
@@ -65,10 +66,20 @@ abstract class AbstractRelatedElementsFieldAdapter implements FieldAdapterInterf
     public function buildPromptContract(FieldInterface $field, array $promptConfig = []): array
     {
         $mode = $this->relatedMode($promptConfig);
-        $topN = $this->relatedTopN($promptConfig);
+        $limit = self::candidateLimit();
+        $requestedTopN = $this->relatedTopN($promptConfig);
         $maxSelections = $this->maxSelections($field);
 
-        $candidateTitles = $this->candidateTitles($field, $mode, $topN);
+        // Most popular sends the editor's count; All sends every eligible title. The site-wide
+        // ceiling caps both, and 0 removes only that ceiling, never the editor's own count.
+        $wanted = $mode === 'topN' ? $requestedTopN : null;
+        if ($limit > 0) {
+            $wanted = $wanted === null ? $limit : min($wanted, $limit);
+        }
+        ['titles' => $candidateTitles, 'truncated' => $truncated] = $this->candidateList($field, $mode, $wanted);
+        // Only report a cut the editor didn't ask for: the ceiling, not their own Most popular count.
+        $limited = $truncated && $limit > 0 && ($mode === 'all' || $requestedTopN > $limit);
+
         $maxRule = $maxSelections !== null
             ? sprintf('Select at most %d title(s).', $maxSelections)
             : 'Select as many titles as needed.';
@@ -82,6 +93,10 @@ abstract class AbstractRelatedElementsFieldAdapter implements FieldAdapterInterf
         if ($field instanceof BaseRelationField && $field->allowLimit && $field->minRelations > 0) {
             $rules[] = sprintf('Select at least %d title(s), including any current selections that must be retained.', $field->minRelations);
         }
+        if ($limited) {
+            $rules[] = sprintf('The candidate list is limited to %d of the available titles.', $limit);
+            Craft::info(sprintf('Autofill sent %d of the available candidates for the "%s" field (relatedCandidateLimit).', $limit, (string)($field->handle ?? '')), __METHOD__);
+        }
 
         return [
             'type' => 'object',
@@ -94,8 +109,39 @@ abstract class AbstractRelatedElementsFieldAdapter implements FieldAdapterInterf
             ],
             'candidateTitles' => $candidateTitles,
             'selectionMode' => $mode,
-            'topN' => $mode === 'topN' ? $topN : null,
+            'topN' => $mode === 'topN' ? $requestedTopN : null,
         ];
+    }
+
+    /**
+     * Why a related selection can't be saved, or null when it can. Counts over the site's ceiling are
+     * rejected rather than silently lowered; 0 as the ceiling accepts any count of 1 or more.
+     *
+     * @param array<string,mixed> $related
+     */
+    public static function relatedConfigError(array $related, int $limit): ?string
+    {
+        $mode = $related['mode'] ?? 'topN';
+        if (!in_array($mode, ['topN', 'all'], true)) {
+            return 'Related selection must be "topN" (Most popular) or "all".';
+        }
+        if ($mode !== 'topN') {
+            return null;
+        }
+        $topN = $related['topN'] ?? self::DEFAULT_TOP_N;
+        $whole = is_int($topN) || (is_string($topN) && preg_match('/^\d{1,9}$/', trim($topN)) === 1) || (is_float($topN) && floor($topN) === $topN);
+        if (!$whole || (int)$topN < 1 || ($limit > 0 && (int)$topN > $limit)) {
+            return $limit > 0
+                ? sprintf('The Most popular count must be a whole number from 1 to %d, the site’s relatedCandidateLimit.', $limit)
+                : 'The Most popular count must be a whole number of 1 or more.';
+        }
+        return null;
+    }
+
+    /** The site-wide ceiling from config/autofill.php; 0 means none. Throws a RuntimeException with a clear message for invalid values. */
+    public static function candidateLimit(): int
+    {
+        return \jtdev\craftautofill\AutofillPlugin::getInstance()->getSettings()->getRelatedCandidateLimit();
     }
 
     public function getContextValue(FieldInterface $field, mixed $value, array $options = []): string
@@ -214,145 +260,87 @@ abstract class AbstractRelatedElementsFieldAdapter implements FieldAdapterInterf
      */
     protected function candidateTitles(FieldInterface $field, string $mode, int $topN): array
     {
-        if ($mode === 'topN') {
-            $fastRows = $this->candidateRowsForTopN($field, $topN);
-            if ($fastRows !== []) {
-                $titles = [];
-                foreach ($fastRows as $row) {
-                    $title = (string)$row['title'];
-                    if (!in_array($title, $titles, true)) {
-                        $titles[] = $title;
-                    }
-                }
-
-                if ($titles !== []) {
-                    return array_slice($titles, 0, $topN);
-                }
-            }
-        }
-
-        $query = $this->buildElementQuery($field);
-        if ($query === null) {
-            return [];
-        }
-        $query->limit(null);
-
-        try {
-            $elements = $query->all();
-        } catch (\Throwable) {
-            return [];
-        }
-
-        $rows = [];
-        foreach ($elements as $element) {
-            if (!$element instanceof ElementInterface) {
-                continue;
-            }
-            $title = trim((string)($element->title ?? ''));
-            if ($title === '' || !is_numeric($element->id)) {
-                continue;
-            }
-            $rows[] = [
-                'id' => (int)$element->id,
-                'title' => $title,
-            ];
-        }
-
-        if ($rows === []) {
-            return [];
-        }
-
-        // For topN mode, rank by existing relation volume for this exact field.
-        if ($mode === 'topN') {
-            $countsById = $this->relationCountsByTargetId($field, array_column($rows, 'id'));
-            usort($rows, static function(array $a, array $b) use ($countsById): int {
-                $countA = (int)($countsById[$a['id']] ?? 0);
-                $countB = (int)($countsById[$b['id']] ?? 0);
-                if ($countA !== $countB) {
-                    return $countB <=> $countA;
-                }
-
-                return strcasecmp((string)$a['title'], (string)$b['title']);
-            });
-            $rows = array_slice($rows, 0, $topN);
-        } else {
-            usort($rows, static fn(array $a, array $b): int => strcasecmp((string)$a['title'], (string)$b['title']));
-            $rows = array_slice($rows, 0, self::ALL_MODE_CANDIDATE_CAP);
-        }
-
-        $titles = [];
-        foreach ($rows as $row) {
-            $title = (string)$row['title'];
-            if (!in_array($title, $titles, true)) {
-                $titles[] = $title;
-            }
-        }
-
-        return $titles;
+        return $this->candidateList($field, $mode, $topN)['titles'];
     }
 
     /**
-     * Fast path for Top-N mode that avoids loading the full candidate set.
+     * How many eligible candidates this field offers and their total title length, for the
+     * workflow editor's context-size estimate. One aggregate query; no elements are loaded.
+     * Conditions that depend on the entry being filled are evaluated without one.
      *
-     * @return array<int, array{id:int,title:string}>
+     * @return array{count: int, titleChars: int}|null
      */
-    protected function candidateRowsForTopN(FieldInterface $field, int $topN): array
+    public function candidateStats(FieldInterface $field): ?array
     {
-        if (!($field instanceof BaseRelationField) || !is_numeric($field->id) || (int)$field->id <= 0) {
-            return [];
-        }
-
-        $popularTargetIds = $this->topRelationTargetIds((int)$field->id, max(25, $topN * 8));
-        if ($popularTargetIds === []) {
-            return [];
-        }
-
         $query = $this->buildElementQuery($field);
         if ($query === null) {
-            return [];
+            return ['count' => 0, 'titleChars' => 0];
         }
-        $query->limit(null);
-        $query->andWhere(['elements.id' => $popularTargetIds]);
+        $row = $query
+            ->select(['count' => 'COUNT(*)', 'titleChars' => 'SUM(CHAR_LENGTH([[elements_sites.title]]))'])
+            ->orderBy(null)
+            ->limit(null)
+            ->asArray()
+            ->all()[0] ?? null;
+        return is_array($row) ? ['count' => (int)$row['count'], 'titleChars' => (int)$row['titleChars']] : null;
+    }
 
-        try {
-            $elements = $query->all();
-        } catch (\Throwable) {
-            return [];
+    /**
+     * Eligible candidate titles, read as ID/title projections without loading elements.
+     *
+     * Most popular orders by this field's relation count, then title, then ID, and fills any
+     * remaining places with less used or unused titles in the same order. All orders by title,
+     * then ID. Both stop at $max distinct, nonblank titles (null reads every eligible title) and
+     * report whether more were available.
+     *
+     * @return array{titles: string[], truncated: bool}
+     */
+    protected function candidateList(FieldInterface $field, string $mode, ?int $max): array
+    {
+        $query = $this->buildElementQuery($field);
+        if ($query === null || ($max !== null && $max <= 0)) {
+            return ['titles' => [], 'truncated' => false];
         }
 
-        $rankById = [];
-        foreach ($popularTargetIds as $index => $id) {
-            $rankById[$id] = $index;
+        $order = ['elements_sites.title' => SORT_ASC, 'elements.id' => SORT_ASC];
+        if ($mode === 'topN' && $field instanceof BaseRelationField && is_numeric($field->id) && (int)$field->id > 0) {
+            // How often each candidate is already related in this field, counted per row through
+            // the relations targetId index. Used only for ordering, so the outer query that loads
+            // the selected rows counts just those.
+            $popularity = sprintf('(SELECT COUNT(*) FROM %s [[autofillRelations]] WHERE [[autofillRelations.targetId]] = [[elements.id]] AND [[autofillRelations.fieldId]] = %d)', Table::RELATIONS, (int)$field->id);
+            $order = [$popularity => SORT_DESC] + $order;
         }
+        $query
+            ->select(['id' => 'elements.id', 'title' => 'elements_sites.title'])
+            ->andWhere(['not', ['elements_sites.title' => null]])
+            ->andWhere(['not', ['elements_sites.title' => '']])
+            ->orderBy($order)
+            ->asArray();
 
-        $rows = [];
-        foreach ($elements as $element) {
-            if (!$element instanceof ElementInterface || !is_numeric($element->id)) {
-                continue;
+        $titles = [];
+        $seen = [];
+        $offset = 0;
+        while (true) {
+            // One extra row tells whether anything was left out; about 10% more absorbs duplicate
+            // and blank titles, so a second page is rarely needed.
+            $pageSize = $max === null ? null : (int)ceil(($max - count($titles) + 1) * 1.1) + 10;
+            $rows = (clone $query)->offset($offset)->limit($pageSize)->all();
+            foreach ($rows as $row) {
+                $title = trim((string)($row['title'] ?? ''));
+                if ($title === '' || isset($seen[$title])) {
+                    continue;
+                }
+                if ($max !== null && count($titles) >= $max) {
+                    return ['titles' => $titles, 'truncated' => true];
+                }
+                $seen[$title] = true;
+                $titles[] = $title;
             }
-            $id = (int)$element->id;
-            $title = trim((string)($element->title ?? ''));
-            if ($title === '' || !isset($rankById[$id])) {
-                continue;
+            if ($pageSize === null || count($rows) < $pageSize) {
+                return ['titles' => $titles, 'truncated' => false];
             }
-
-            $rows[] = [
-                'id' => $id,
-                'title' => $title,
-            ];
+            $offset += $pageSize;
         }
-
-        usort($rows, static function(array $a, array $b) use ($rankById): int {
-            $rankA = $rankById[$a['id']] ?? PHP_INT_MAX;
-            $rankB = $rankById[$b['id']] ?? PHP_INT_MAX;
-            if ($rankA !== $rankB) {
-                return $rankA <=> $rankB;
-            }
-
-            return strcasecmp((string)$a['title'], (string)$b['title']);
-        });
-
-        return array_slice($rows, 0, $topN);
     }
 
     /**
@@ -374,30 +362,44 @@ abstract class AbstractRelatedElementsFieldAdapter implements FieldAdapterInterf
         if ($query === null) {
             return [];
         }
-        $query->limit(null);
+
+        // Read only the eligible elements whose titles could match, as ID/title pairs. The
+        // database filter is a superset of the exact comparison below, which still decides.
+        $keys = [];
+        foreach ($titles as $title) {
+            $key = mb_strtolower(trim((string)$title));
+            if ($key !== '') {
+                $keys[$key] = true;
+            }
+        }
+        if ($keys === []) {
+            return [];
+        }
+        $params = [];
+        foreach (array_keys($keys) as $index => $key) {
+            $params[':autofillTitle' . $index] = (string)$key;
+        }
+        $query
+            ->select(['id' => 'elements.id', 'title' => 'elements_sites.title'])
+            ->andWhere(new \yii\db\Expression('LOWER(TRIM([[elements_sites.title]])) IN (' . implode(', ', array_keys($params)) . ')', $params))
+            ->orderBy(['elements.id' => SORT_ASC])
+            ->limit(null)
+            ->asArray();
 
         try {
-            $elements = $query->all();
+            $rows = $query->all();
         } catch (\Throwable $error) {
             if (!$ignoreQueryFailure) throw $error;
             return [];
         }
 
         $idsByLowerTitle = [];
-        foreach ($elements as $element) {
-            if (!$element instanceof ElementInterface) {
+        foreach ($rows as $row) {
+            $title = trim((string)($row['title'] ?? ''));
+            if ($title === '' || !is_numeric($row['id'] ?? null)) {
                 continue;
             }
-            $title = trim((string)($element->title ?? ''));
-            if ($title === '') {
-                continue;
-            }
-            $key = strtolower($title);
-            if (is_numeric($element->id)) {
-                $id = (int)$element->id;
-                $idsByLowerTitle[$key] ??= [];
-                $idsByLowerTitle[$key][] = $id;
-            }
+            $idsByLowerTitle[strtolower($title)][(int)$row['id']] = (int)$row['id'];
         }
 
         $matched = [];
@@ -406,7 +408,7 @@ abstract class AbstractRelatedElementsFieldAdapter implements FieldAdapterInterf
             if ($key === '' || !isset($idsByLowerTitle[$key])) {
                 continue;
             }
-            $candidateIds = array_values(array_unique($idsByLowerTitle[$key]));
+            $candidateIds = array_values($idsByLowerTitle[$key]);
             // A title does not uniquely identify a target when the field's
             // source contains duplicates. Never guess which element was meant.
             if (count($candidateIds) !== 1) {
@@ -429,11 +431,11 @@ abstract class AbstractRelatedElementsFieldAdapter implements FieldAdapterInterf
         return $mode === 'all' ? 'all' : 'topN';
     }
 
+    /** The editor's Most popular count. Validation rejects counts over the ceiling before they are saved. */
     protected function relatedTopN(array $promptConfig): int
     {
         $related = is_array($promptConfig['related'] ?? null) ? $promptConfig['related'] : [];
-        $raw = (int)($related['topN'] ?? 25);
-        return max(1, min(500, $raw));
+        return max(1, (int)($related['topN'] ?? self::DEFAULT_TOP_N));
     }
 
     protected function maxSelections(FieldInterface $field): ?int
@@ -678,19 +680,20 @@ abstract class AbstractRelatedElementsFieldAdapter implements FieldAdapterInterf
         // Sources run on copies of the already restricted query and are combined by element ID.
         // Applying a source to the main query would let its criteria overwrite the field's own
         // restrictions on the same parameter (for example editable or status), not narrow them.
-        $ids = [];
+        // Each source joins as an ID subquery, so the database filters instead of PHP holding
+        // and resending every eligible ID. A source that matches nothing (or can't run) is left
+        // out, and when none match the field offers nothing.
+        $conditions = [];
         foreach ($sources as $source) {
             $sourceQuery = clone $query;
-            if ($this->applySource($sourceQuery, $source)) {
-                foreach ($sourceQuery->limit(null)->ids() as $id) {
-                    $ids[(int)$id] = true;
-                }
+            if ($this->applySource($sourceQuery, $source) && $sourceQuery->limit(null)->exists()) {
+                $conditions[] = ['elements.id' => $sourceQuery->select(['elements.id'])->orderBy(null)];
             }
         }
-        if ($ids === []) {
+        if ($conditions === []) {
             return false;
         }
-        $query->andWhere(['elements.id' => array_keys($ids)]);
+        $query->andWhere(count($conditions) === 1 ? $conditions[0] : ['or', ...$conditions]);
         return true;
     }
 
@@ -715,67 +718,6 @@ abstract class AbstractRelatedElementsFieldAdapter implements FieldAdapterInterf
         if ($criteria !== []) {
             Craft::configure($query, ComponentHelper::cleanseConfig($criteria));
         }
-    }
-
-    /**
-     * @param int[] $targetIds
-     * @return array<int,int>
-     */
-    protected function relationCountsByTargetId(FieldInterface $field, array $targetIds): array
-    {
-        if (!($field instanceof BaseRelationField) || !is_numeric($field->id) || (int)$field->id <= 0 || $targetIds === []) {
-            return [];
-        }
-
-        $rows = (new \craft\db\Query())
-            ->select(['targetId', 'count' => 'COUNT(*)'])
-            ->from(Table::RELATIONS)
-            ->where([
-                'fieldId' => (int)$field->id,
-                'targetId' => $targetIds,
-            ])
-            ->groupBy(['targetId'])
-            ->all();
-
-        $counts = [];
-        foreach ($rows as $row) {
-            $id = isset($row['targetId']) ? (int)$row['targetId'] : 0;
-            $count = isset($row['count']) ? (int)$row['count'] : 0;
-            if ($id > 0) {
-                $counts[$id] = $count;
-            }
-        }
-
-        return $counts;
-    }
-
-    /**
-     * @return int[]
-     */
-    protected function topRelationTargetIds(int $fieldId, int $limit): array
-    {
-        if ($fieldId <= 0 || $limit <= 0) {
-            return [];
-        }
-
-        $rows = (new \craft\db\Query())
-            ->select(['targetId', 'count' => 'COUNT(*)'])
-            ->from(Table::RELATIONS)
-            ->where(['fieldId' => $fieldId])
-            ->groupBy(['targetId'])
-            ->orderBy(['count' => SORT_DESC, 'targetId' => SORT_ASC])
-            ->limit($limit)
-            ->all();
-
-        $ids = [];
-        foreach ($rows as $row) {
-            $id = isset($row['targetId']) ? (int)$row['targetId'] : 0;
-            if ($id > 0) {
-                $ids[] = $id;
-            }
-        }
-
-        return $ids;
     }
 
     abstract protected function elementTypeClass(): string;

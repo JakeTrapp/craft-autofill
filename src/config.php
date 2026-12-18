@@ -28,4 +28,11 @@ return [
     // the fallback and finishes the run if that request stops (for example at max_execution_time).
     // Bulk and automation runs always use the queue. Set to false to use only the queue.
     'runEditorRunsImmediately' => true,
+
+    // Most candidate titles a Tags, Categories or Entries output sends to the model, in both Most popular
+    // and All mode. The default is 1000. Set 0 to remove this ceiling: All then sends every eligible title
+    // and Most popular sends any count an editor chooses. Each output's own Most popular count (25 by
+    // default) still applies. Larger lists make every request bigger and slower. The field's own
+    // "Max relations" setting is separate and still limits how many items are selected.
+    'relatedCandidateLimit' => 1000,
 ];
