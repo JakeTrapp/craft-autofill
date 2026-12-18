@@ -426,4 +426,14 @@
             }
         }
     };
+
+    // One column of a two-column comparison ('current' or 'suggested'), for the dialog's own columns.
+    runtime.renderComparisonSide = (container, comparison, side) => {
+        if (!(container instanceof HTMLElement)) return;
+        const full = el('div');
+        runtime.renderComparison(full, comparison);
+        const cell = full.querySelector(`.rk-compare__column--${side} .rk-compare__cell`);
+        container.innerHTML = '';
+        container.append(...(cell ? cell.childNodes : full.childNodes));
+    };
 })();

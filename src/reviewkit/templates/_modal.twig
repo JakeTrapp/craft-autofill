@@ -36,10 +36,21 @@
             <summary>Original returned value</summary>
             <pre data-rk-raw-value></pre>
         </details>
-        <details class="rk-modal__edit" data-rk-editor-toggle open>
-            <summary>{{ 'Edit suggested value'|t('autofill') }}</summary>
-            <div data-rk-editor></div>
-        </details>
+        {# The suggested value is where it's edited: its marks show until it's clicked, then the editor takes their place. #}
+        <div class="rk-review" data-rk-review>
+            <section class="rk-review__side rk-review__side--current" data-rk-current-side hidden aria-label="{{ 'Current'|t('autofill') }}">
+                <div class="rk-review__heading" data-rk-heading><span data-rk-heading-label>{{ 'Current'|t('autofill') }}</span></div>
+                <div class="rk-review__value" data-rk-current></div>
+            </section>
+            <section class="rk-review__side rk-review__side--suggested" data-rk-suggested-side aria-label="{{ 'Suggested'|t('autofill') }}">
+                <div class="rk-review__heading" data-rk-heading>
+                    <span data-rk-heading-label>{{ 'Suggested'|t('autofill') }}</span>
+                    <button type="button" class="btn small rk-review__edit" data-rk-edit data-edit-label="{{ 'Edit'|t('autofill') }}" data-done-label="{{ 'Done'|t('autofill') }}" aria-expanded="false" hidden>{{ 'Edit'|t('autofill') }}</button>
+                </div>
+                <div class="rk-review__marked" data-rk-marked title="{{ 'Click to edit'|t('autofill') }}" aria-label="{{ 'Suggested value. Press Enter to edit.'|t('autofill') }}" hidden></div>
+                <div data-rk-editor></div>
+            </section>
+        </div>
     </div>
     <div class="rk-modal__buttons" slot="footer">
         <button type="button" class="btn submit" data-rk-accept>Accept</button>
@@ -104,8 +115,5 @@
     </template>
     <template data-rk-template="tablePreview">
         {% include 'autofill-review-kit/editors/_table-preview.twig' %}
-    </template>
-    <template data-rk-template="lightswitch">
-        {% include 'autofill-review-kit/editors/_lightswitch.twig' %}
     </template>
 </div>

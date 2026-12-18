@@ -349,6 +349,7 @@ final class SeedController extends Controller
             ],
         ]);
         if (!$workflowService->saveWorkflow($protected)) throw new RuntimeException('Could not save the protected workflow fixture.');
+        $reviewScenarios = $this->seedReviewScenarios((int)$user->id);
 
         $this->stdout(json_encode([
             'username' => $username,
@@ -381,8 +382,114 @@ final class SeedController extends Controller
             'assetAutofillFieldId' => (int)$assetAutofillField->id,
             'assetCaptionFieldHandle' => (string)$assetCaption->handle,
             'assetEditorPath' => (string)$asset->getCpEditUrl(),
+            'reviewScenarios' => $reviewScenarios,
         ], JSON_THROW_ON_ERROR) . "\n");
         return ExitCode::OK;
+    }
+
+    /**
+     * A "Review scenarios" entry for looking at the review dialog by hand: a short text edit, an empty field filled,
+     * long text with a few edits, a lightswitch, tags added and removed, and a dropdown. Its workflow's rows ask
+     * for approval, and the fixture provider answers them from review-scenarios.json, so a run needs no AI.
+     *
+     * @return array{editorPath: string, workflowHandle: string}
+     */
+    private function seedReviewScenarios(int $ownerId): array
+    {
+        $suffix = substr(str_replace('-', '', StringHelper::UUID()), 0, 8);
+        $siteId = (int)Craft::$app->getSites()->getPrimarySite()->id;
+        $tagGroup = new TagGroup(['name' => 'Review scenario tags', 'handle' => 'reviewScenarioTags' . $suffix]);
+        $tagGroup->setFieldLayout(new FieldLayout(['type' => Tag::class]));
+        if (!Craft::$app->getTags()->saveTagGroup($tagGroup)) {
+            throw new RuntimeException('Could not save the review scenario tag group.');
+        }
+        $tags = [];
+        foreach (['Hiking', 'Winter', 'Lakes', 'Family'] as $title) {
+            $tag = new Tag(['groupId' => $tagGroup->id, 'siteId' => $siteId, 'title' => $title]);
+            if (!Craft::$app->getElements()->saveElement($tag)) {
+                throw new RuntimeException("Could not save the review scenario tag $title.");
+            }
+            $tags[$title] = (int)$tag->id;
+        }
+
+        $fields = [
+            'headline' => new PlainText(['name' => 'Scenario headline', 'handle' => 'scenarioHeadline' . $suffix]),
+            'subtitle' => new PlainText(['name' => 'Scenario subtitle', 'handle' => 'scenarioSubtitle' . $suffix]),
+            // Long plain text, since the testbench doesn't enable CKEditor. Review Kit's own browser test covers rich text.
+            'body' => new PlainText(['name' => 'Scenario body', 'handle' => 'scenarioBody' . $suffix, 'multiline' => true, 'initialRows' => 8]),
+            'featured' => new Lightswitch(['name' => 'Scenario featured', 'handle' => 'scenarioFeatured' . $suffix]),
+            'tags' => new \craft\fields\Tags(['name' => 'Scenario tags', 'handle' => 'scenarioTags' . $suffix, 'source' => 'taggroup:' . $tagGroup->uid]),
+            'difficulty' => new Dropdown(['name' => 'Scenario difficulty', 'handle' => 'scenarioDifficulty' . $suffix, 'options' => [
+                ['label' => 'Easy', 'value' => 'easy', 'default' => true],
+                ['label' => 'Moderate', 'value' => 'moderate', 'default' => false],
+                ['label' => 'Hard', 'value' => 'hard', 'default' => false],
+            ]]),
+        ];
+        foreach ($fields as $field) {
+            if (!Craft::$app->getFields()->saveField($field)) {
+                throw new RuntimeException('Could not save review scenario field: ' . implode(' ', $field->getErrorSummary(true)));
+            }
+        }
+        $layout = new FieldLayout(['type' => Entry::class]);
+        $tab = new FieldLayoutTab(['name' => 'Content']);
+        $layout->setTabs([$tab]);
+        $tab->setElements([new EntryTitleField(), ...array_map(static fn(FieldInterface $field): CustomField => new CustomField($field), array_values($fields))]);
+        $entryType = new EntryType(['name' => 'Review scenarios', 'handle' => 'reviewScenarios' . $suffix]);
+        $entryType->setFieldLayout($layout);
+        $this->saveEntryType($entryType);
+        $section = new Section([
+            'name' => 'Review scenarios',
+            'handle' => 'reviewScenarios' . $suffix,
+            'type' => Section::TYPE_CHANNEL,
+            'enableVersioning' => false,
+        ]);
+        $section->setEntryTypes([$entryType]);
+        $section->setSiteSettings([new Section_SiteSettings(['siteId' => $siteId, 'enabledByDefault' => true, 'hasUrls' => false])]);
+        if (!Craft::$app->getEntries()->saveSection($section)) {
+            throw new RuntimeException('Could not save the review scenarios section: ' . implode(' ', $section->getErrorSummary(true)));
+        }
+
+        $paragraph = static fn(int $n): string => "Section $n follows the river path past the old mill, where walkers stop to read the weathered sign about the flood of 1952 and the families who rebuilt the bridge stone by stone.";
+        $entry = new Entry(['sectionId' => $section->id, 'typeId' => $entryType->id, 'siteId' => $siteId, 'title' => 'Review scenarios', 'enabled' => true]);
+        $entry->setFieldValues([
+            $fields['headline']->handle => 'Ridge Trail loop',
+            $fields['subtitle']->handle => '',
+            $fields['body']->handle => implode("\n\n", array_map($paragraph, range(1, 12))),
+            $fields['featured']->handle => false,
+            $fields['tags']->handle => [$tags['Hiking'], $tags['Winter']],
+            $fields['difficulty']->handle => 'easy',
+        ]);
+        if (!Craft::$app->getElements()->saveElement($entry)) {
+            throw new RuntimeException('Could not save the review scenarios entry: ' . implode(' ', $entry->getErrorSummary(true)));
+        }
+
+        $savedType = Craft::$app->getEntries()->getEntryTypeById((int)$entryType->id);
+        $rows = [];
+        foreach ($savedType?->getFieldLayout()->getCustomFields() ?? [] as $field) {
+            $rows[] = [
+                'targetFieldUid' => (string)($field->layoutElement->uid ?? $field->uid),
+                'prompt' => 'AUTOFILL_REVIEW_SCENARIOS',
+                'requiresApproval' => true,
+                'overrideCurrentValue' => true,
+            ];
+        }
+        $workflow = new Workflow([
+            'handle' => 'review-scenarios-' . strtolower($suffix),
+            'name' => 'Review scenarios',
+            'description' => 'Hand-written suggestions for checking the review dialog.',
+            'ownerId' => $ownerId,
+            'entryTypeUid' => (string)$entryType->uid,
+            'rows' => $rows,
+        ]);
+        $workflow->showOnSidebar = true;
+        if (!AutofillPlugin::getInstance()->getWorkflowService()->saveWorkflow($workflow)) {
+            throw new RuntimeException('Could not save the review scenarios workflow: ' . implode(' ', $workflow->getFirstErrors()));
+        }
+
+        return [
+            'editorPath' => sprintf('/admin/entries/%s/%d-%d', (string)$section->handle, (int)$entry->id, $siteId),
+            'workflowHandle' => (string)$workflow->handle,
+        ];
     }
 
     /**

@@ -23,6 +23,7 @@ type BrowserFixture = {
   archiveAsset: { id: number; path: string };
   assetEditorPath: string;
   assetCaptionFieldHandle: string;
+  reviewScenarios?: { editorPath: string; workflowHandle: string };
 };
 
 function fixture(): BrowserFixture {
@@ -212,6 +213,72 @@ test('create workflow, configure field, generate, review, and persist', async ({
   }
   if (richText) await expect(page.locator(`textarea[name="fields[${richText.handle}]"]`)).toHaveValue(/Fixture generated value for Browser rich text/);
   expect(workflowGenerateRequests).toBe(1);
+});
+
+// The seeded "Review scenarios" entry: each suggestion is edited where it's shown, in the default view and side by side.
+test('review scenarios are edited in place with real controls', async ({ page }) => {
+  const data = fixture();
+  test.skip(!data.reviewScenarios, 'The fixture predates the Review scenarios entry.');
+  await login(page, data);
+  await page.goto(data.reviewScenarios!.editorPath);
+  const sidebar = page.getByRole('region', { name: 'Autofill workflows' });
+  await sidebar.locator('[data-autofill-generate]').first().click();
+  const modal = page.locator('[data-rk-modal]:not([hidden])');
+  await expect(modal).toHaveCount(1, { timeout: 30000 });
+  await expect(modal).not.toContainText('Edit suggested value');
+  const marked = modal.locator('[data-rk-marked]');
+  const editor = modal.locator('[data-rk-editor]');
+  const edits: Record<string, () => Promise<void>> = {
+    'Scenario headline': async () => { await marked.click(); await page.keyboard.press('End'); await page.keyboard.type(' (4 mi)'); },
+    'Scenario subtitle': async () => { await marked.click(); await page.keyboard.press('End'); await page.keyboard.type(' Bring water.'); },
+    'Scenario body': async () => { await marked.locator('[data-rk-reader]').click({ position: { x: 20, y: 14 } }); await page.keyboard.press('Home'); await page.keyboard.type('Updated: '); },
+    'Scenario featured': async () => {
+      const toggle = editor.locator('[data-rk-input="lightswitch"]');
+      const before = await toggle.getAttribute('aria-checked');
+      await toggle.click();
+      await expect(toggle).toHaveAttribute('aria-checked', before === 'true' ? 'false' : 'true');
+    },
+    'Scenario tags': async () => {
+      const family = editor.locator('[data-title="Family"] button');
+      if (await family.count()) await family.click();
+    },
+    'Scenario difficulty': async () => { await editor.locator('select').selectOption('hard'); },
+  };
+  fs.mkdirSync('tests/browser/artifacts/review-scenarios', { recursive: true });
+  const names = Object.keys(edits);
+  for (const [width, height] of [[1280, 900], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    for (let index = 0; index < names.length; index++) {
+      const name = names[index];
+      await expect(modal.locator('[data-rk-field]')).toContainText(name);
+      if (name === 'Scenario featured') await expect(editor.locator('[data-rk-input="lightswitch"]')).toHaveAttribute('aria-checked', 'true');
+      for (const view of ['default', 'side-by-side']) {
+        if (view === 'side-by-side') await modal.locator('[data-rk-side-by-side]').click();
+        await edits[name]();
+        if (name === 'Scenario featured' && view === 'side-by-side') {
+          await expect(modal.locator('[data-rk-current] [data-rk-input="lightswitch"]')).toBeDisabled();
+        }
+        await page.screenshot({ path: `tests/browser/artifacts/review-scenarios/${width}-${view}-${name.replace('Scenario ', '')}.png`, animations: 'disabled' });
+        // Ending the edit redraws the marks; they never reach the value Accept would save.
+        await modal.locator('[data-rk-field]').click();
+        if (view === 'side-by-side') await modal.locator('[data-rk-side-by-side]').click();
+      }
+      if (index < names.length - 1) await modal.locator('[data-rk-next]').click();
+    }
+    for (let index = names.length - 1; index > 0; index--) await modal.locator('[data-rk-prev]').click();
+  }
+  // Accept applies the whole field, edit included and marks left out, and finishes the run for later tests.
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(modal.locator('[data-rk-field]')).toContainText('Scenario headline');
+  await edits['Scenario headline']();
+  await modal.locator('[data-rk-field]').click();
+  const reload = page.waitForEvent('framenavigated', { predicate: frame => frame === page.mainFrame() });
+  for (let index = 0; index < names.length; index++) {
+    await modal.locator('[data-rk-accept]').click();
+    if (index < names.length - 1) await expect(modal.locator('[data-rk-status]')).toHaveText(`${index + 2} of ${names.length}`);
+  }
+  await reload;
+  await expect(page.getByLabel('Scenario headline', { exact: true })).toHaveValue('Ridge Trail Loop via the North Saddle (4 mi)');
 });
 
 async function expectCurrentReview(modal: import('@playwright/test').Locator, field: { name: string }, index: number, total: number) {

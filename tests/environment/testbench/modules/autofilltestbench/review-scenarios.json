@@ -1,0 +1,17 @@
+{
+  "_comment": "Suggestions the testbench fixture provider returns for the seeded Review scenarios entry (no AI). Keys are field names.",
+  "suggestions": {
+    "Scenario headline": "Ridge Trail Loop via the North Saddle",
+    "Scenario subtitle": "A half-day hike above the lake.",
+    "Scenario body": "Section 1 follows the river path past the old mill, where walkers stop to read the weathered sign about the flood of 1952 and the families who rebuilt the bridge stone by stone.\n\nSection 2 follows the river path past the old mill, where walkers stop to read the faded sign about the flood of 1952 and the families who rebuilt the bridge stone by stone.\n\nSection 3 follows the river path past the old mill, where walkers stop to read the weathered sign about the flood of 1952 and the families who rebuilt the bridge stone by stone.\n\nSection 4 follows the river path past the old mill, where walkers stop to read the weathered sign about the flood of 1952 and the families who rebuilt the bridge stone by stone.\n\nSection 5 follows the river path past the old mill, where walkers often stop to read the weathered sign about the flood of 1952 and the families who rebuilt the bridge stone by stone.\n\nSection 6 follows the river path past the old mill, where walkers stop to read the weathered sign about the flood of 1952 and the families who rebuilt the bridge stone by stone.\n\nSection 7 follows the river path past the old mill, where walkers stop to read the weathered sign about the flood of 1952 and the families who rebuilt the bridge stone by stone.\n\nParking is free at the north lot.\n\nSection 8 follows the river path past the old mill, where walkers stop to read the weathered sign about the flood of 1952 and the families who rebuilt the bridge stone by stone.\n\nSection 9 follows the river path past the old mill, where walkers stop to read the weathered sign about the flood of 1952 and the families who rebuilt the bridge stone by stone.\n\nSection 10 follows the river path past the old mill, where walkers stop to read the weathered sign about the flood of 1952 and the families who rebuilt the bridge stone by stone.\n\nSection 11 follows the river path past the old mill, where walkers stop to read the weathered sign about the flood of 1952 and the families who rebuilt the bridge stone by stone.\n\nSection 12 follows the river path past the old mill, where walkers stop to read the weathered sign about the flood of 1952 and the families who rebuilt the bridge stone by stone.",
+    "Scenario featured": true,
+    "Scenario tags": {
+      "selectedTitles": [
+        "Hiking",
+        "Lakes",
+        "Family"
+      ]
+    },
+    "Scenario difficulty": "moderate"
+  }
+}

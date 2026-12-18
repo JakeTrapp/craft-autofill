@@ -75,15 +75,16 @@ body:has(.rk-modal.is-inspecting:not([hidden]))::after {
     align-items: baseline;
     justify-content: space-between;
     gap: 12px;
-    padding: 18px 20px 12px;
+    padding: 10px 20px 4px;
 }
 
+/* Small, so the field and its value get the space. */
 .rk-modal__title {
     margin: 0;
-    font-size: 20px;
-    line-height: 1.25;
+    font-size: 12px;
+    line-height: 1.3;
     font-weight: 600;
-    color: #2f3a47;
+    color: #67778a;
 }
 
 .rk-modal__progress {
@@ -91,7 +92,7 @@ body:has(.rk-modal.is-inspecting:not([hidden]))::after {
     align-items: baseline;
     gap: 12px;
     min-width: 0;
-    font-size: 12px;
+    font-size: 11px;
     line-height: 1.3;
     white-space: nowrap;
 }
@@ -106,8 +107,8 @@ body:has(.rk-modal.is-inspecting:not([hidden]))::after {
 .rk-modal__counter {
     margin: 0;
     flex-shrink: 0;
-    font-weight: 700;
-    color: #2f3a47;
+    font-weight: 600;
+    color: #67778a;
 }
 
 .rk-modal__body {
@@ -168,7 +169,7 @@ body:has(.rk-modal.is-inspecting:not([hidden]))::after {
     color: #b42318;
 }
 
-.rk-modal [data-rk-editor] textarea {
+.rk-modal :is([data-rk-editor], [data-rk-current]) textarea {
     min-height: 88px;
 }
 
@@ -259,45 +260,45 @@ body:has(.rk-modal.is-inspecting:not([hidden]))::after {
     margin-bottom: 0;
 }
 
-.rk-modal [data-rk-editor] .rk-editor-datetime {
+.rk-modal :is([data-rk-editor], [data-rk-current]) .rk-editor-datetime {
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 10px;
 }
 
-.rk-modal [data-rk-editor] .rk-editor-range {
+.rk-modal :is([data-rk-editor], [data-rk-current]) .rk-editor-range {
     display: grid;
     gap: 10px;
 }
 
-.rk-modal [data-rk-editor] .rk-editor-range__number {
+.rk-modal :is([data-rk-editor], [data-rk-current]) .rk-editor-range__number {
     display: inline-flex;
     align-items: center;
     gap: 10px;
 }
 
-.rk-modal [data-rk-editor] .rk-editor-range__number .field {
+.rk-modal :is([data-rk-editor], [data-rk-current]) .rk-editor-range__number .field {
     margin: 0;
     min-width: 140px;
 }
 
-.rk-modal [data-rk-editor] .rk-editor-range__suffix {
+.rk-modal :is([data-rk-editor], [data-rk-current]) .rk-editor-range__suffix {
     color: #67778a;
     font-size: 13px;
 }
 
-.rk-modal [data-rk-editor] .rk-editor-money {
+.rk-modal :is([data-rk-editor], [data-rk-current]) .rk-editor-money {
     display: grid;
     gap: 8px;
 }
 
-.rk-modal [data-rk-editor] .rk-editor-money__currency {
+.rk-modal :is([data-rk-editor], [data-rk-current]) .rk-editor-money__currency {
     font-size: 12px;
     font-weight: 600;
     color: #52667a;
 }
 
-.rk-modal [data-rk-editor] .rk-editor-money__hint {
+.rk-modal :is([data-rk-editor], [data-rk-current]) .rk-editor-money__hint {
     margin: 0;
     font-size: 12px;
     line-height: 1.35;
@@ -383,40 +384,40 @@ body:has(.rk-modal.is-inspecting:not([hidden]))::after {
     color: #52667a;
 }
 
-.rk-modal [data-rk-editor] .rk-editor-button-group {
+.rk-modal :is([data-rk-editor], [data-rk-current]) .rk-editor-button-group {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
 }
 
-.rk-modal [data-rk-editor] .rk-editor-button-group .btn.active {
+.rk-modal :is([data-rk-editor], [data-rk-current]) .rk-editor-button-group .btn.active {
     background: #0f172a;
     color: #fff;
     border-color: #0f172a;
 }
 
-.rk-modal [data-rk-editor] .rk-editor-seomatic {
+.rk-modal :is([data-rk-editor], [data-rk-current]) .rk-editor-seomatic {
     display: flex;
     flex-direction: column;
     gap: 10px;
 }
 
-.rk-modal [data-rk-editor] .rk-editor-seomatic__field {
+.rk-modal :is([data-rk-editor], [data-rk-current]) .rk-editor-seomatic__field {
     display: grid;
     gap: 4px;
 }
 
-.rk-modal [data-rk-editor] .rk-editor-seomatic__label {
+.rk-modal :is([data-rk-editor], [data-rk-current]) .rk-editor-seomatic__label {
     font-size: 12px;
     font-weight: 600;
     color: #364656;
 }
 
-.rk-modal [data-rk-editor] .rk-editor-seomatic .field {
+.rk-modal :is([data-rk-editor], [data-rk-current]) .rk-editor-seomatic .field {
     margin: 0;
 }
 
-.rk-modal [data-rk-editor] .rk-editor-seomatic textarea {
+.rk-modal :is([data-rk-editor], [data-rk-current]) .rk-editor-seomatic textarea {
     field-sizing: content;
 }
 
@@ -462,13 +463,13 @@ body:has(.rk-modal.is-inspecting:not([hidden]))::after {
 }
 {% include 'autofill-review-kit/_addresses.css.twig' %}
 
-.rk-modal [data-rk-editor] .rk-editor-related__list {
+.rk-modal :is([data-rk-editor], [data-rk-current]) .rk-editor-related__list {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
 }
 
-.rk-modal [data-rk-editor] .rk-related-chip {
+.rk-modal :is([data-rk-editor], [data-rk-current]) .rk-related-chip {
     display: inline-flex;
     align-items: center;
     gap: 8px;
@@ -479,14 +480,14 @@ body:has(.rk-modal.is-inspecting:not([hidden]))::after {
     max-width: 100%;
 }
 
-.rk-modal [data-rk-editor] .rk-related-chip__label {
+.rk-modal :is([data-rk-editor], [data-rk-current]) .rk-related-chip__label {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     max-width: min(420px, 62vw);
 }
 
-.rk-modal [data-rk-editor] .rk-related-chip__remove {
+.rk-modal :is([data-rk-editor], [data-rk-current]) .rk-related-chip__remove {
     border: 0;
     background: transparent;
     color: #64748b;

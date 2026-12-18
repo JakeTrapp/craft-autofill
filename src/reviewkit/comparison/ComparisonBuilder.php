@@ -74,11 +74,14 @@ class ComparisonBuilder
                 $field instanceof Assets => $this->elements($before, $after, true),
                 $field instanceof BaseRelationField => $this->elements($before, $after),
                 in_array($field::class, self::RICH_TEXT_FIELDS, true) => ['type' => 'html', 'current' => $this->string($before), 'suggested' => $this->string($after)],
-                $field instanceof Lightswitch => $this->value($this->boolean($before), $this->boolean($after)),
+                // currentValue lets the dialog show the field's own control, read-only, beside the suggestion.
+                $field instanceof Lightswitch => $this->value($this->boolean($before), $this->boolean($after)) + ['currentValue' => (bool)$before],
                 $field instanceof BaseOptionsField => $this->options($before, $after),
                 $field instanceof Table => $this->table($field, $before, $after),
-                $field instanceof Date, $field instanceof Time => $this->value($this->date($before, $field instanceof Time), $this->date($after, $field instanceof Time)),
-                is_a($field, 'craft\\fields\\Money') => $this->value($this->money($before), $this->money($after)),
+                $field instanceof Date, $field instanceof Time => $this->value($this->date($before, $field instanceof Time), $this->date($after, $field instanceof Time))
+                    + ['currentValue' => $before instanceof DateTimeInterface ? $before->format($field instanceof Time ? 'H:i' : DATE_ATOM) : ''],
+                is_a($field, 'craft\\fields\\Money') => $this->value($this->money($before), $this->money($after)) + ['currentValue' => $this->moneyAmount($before)],
+                is_a($field, 'craft\\fields\\Range') => $this->value($before, $after) + ['currentValue' => is_numeric($before) ? $before + 0 : ''],
                 is_a($field, 'craft\\fields\\Link') => $this->text($this->link($before), $this->link($after)),
                 is_a($field, 'craft\\fields\\Country') => $this->value($this->country($before), $this->country($after)),
                 default => $this->auto($field->serializeValue($before, $current), $field->serializeValue($after, $suggested)),
@@ -442,6 +445,23 @@ class ComparisonBuilder
             return (string)\craft\helpers\MoneyHelper::toString($value);
         } catch (Throwable) {
             return $this->string($value);
+        }
+    }
+
+    /**
+     * The amount in major units, as the money editor shows it ("12.50").
+     */
+    private function moneyAmount(mixed $value): string
+    {
+        if (!is_object($value)) {
+            return is_numeric($value) ? (string)$value : '';
+        }
+        try {
+            // toDecimal() returns false on failure; '0' is a real amount and must stay.
+            $decimal = \craft\helpers\MoneyHelper::toDecimal($value);
+            return $decimal === false ? '' : (string)$decimal;
+        } catch (Throwable) {
+            return '';
         }
     }
 

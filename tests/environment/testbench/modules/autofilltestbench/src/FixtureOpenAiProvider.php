@@ -47,6 +47,19 @@ final class FixtureOpenAiProvider implements AiProviderInterface
             ]], JSON_THROW_ON_ERROR)];
         }
 
+        if (str_contains($prompt, 'AUTOFILL_REVIEW_SCENARIOS')) {
+            // Hand-written suggestions for the seeded "Review scenarios" entry, keyed by field name.
+            $scenarios = json_decode((string)file_get_contents(dirname(__DIR__) . '/review-scenarios.json'), true, 512, JSON_THROW_ON_ERROR);
+            $suggestions = [];
+            foreach ($rows as $row) {
+                $name = is_array($row) ? trim((string)($row['targetFieldName'] ?? '')) : '';
+                if (array_key_exists($name, $scenarios['suggestions'])) {
+                    $suggestions[] = ['fieldName' => $name, 'value' => $scenarios['suggestions'][$name]];
+                }
+            }
+            return ['output_text' => json_encode(['suggestions' => $suggestions], JSON_THROW_ON_ERROR), 'id' => 'fixture-review-scenarios'];
+        }
+
         $suggestions = [];
         foreach ($rows as $row) {
             if (!is_array($row)) {

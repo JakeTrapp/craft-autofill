@@ -6,7 +6,8 @@
     // Only {type: 'text'|'html', current, suggested} comes from the server; the marks are computed here. Rich text is
     // compared on its rendered blocks, so markup noise isn't an edit; formatting-only changes get their own mark.
     // Each change has an id that stays the same for the same pair of values, ready for per-change decisions later.
-    // The view is display only: the editor below stays the only source of the saved value.
+    // The view is display only: the dialog swaps it for the editor while you edit, and the editor stays the only source
+    // of the saved value. renderMarkedSuggestion() draws any text suggestion this way; short ones without the rail.
     window.AutofillReviewKit = window.AutofillReviewKit || {};
     const runtime = window.AutofillReviewKit;
     if (runtime.renderManuscript) return;
@@ -22,6 +23,7 @@
         mark: 'Go to change {n}'|t('autofill'),
         formatting: 'Formatting changed'|t('autofill'),
         rewritten: 'Mostly rewritten: about {percent}% of this field changed, so the new text is shown without marks.'|t('autofill'),
+        empty: 'Empty'|t('autofill'),
     }|json_encode(constant('JSON_HEX_TAG') b-or constant('JSON_HEX_AMP') b-or constant('JSON_HEX_APOS') b-or constant('JSON_HEX_QUOT'))|raw }};
 
     // Fields at least this long (rendered text, either side) get the manuscript instead of the plain editor.
@@ -342,31 +344,47 @@
         }
     };
 
-    const rewrittenView = (container, comparison, share) => {
+    // The suggestion without marks, under a note (or none): mostly rewritten, newly filled, or too different to align.
+    const plainView = (container, comparison, note, flag) => {
         const view = el('div', 'rk-manuscript rk-manuscript--rewritten');
         view.dataset.rkManuscript = '';
-        const note = el('p', 'rk-manuscript__note', labels.rewritten.replace('{percent}', String(Math.min(100, Math.round(share * 100)))));
-        note.dataset.rkRewritten = '';
-        view.appendChild(note);
+        if (note) {
+            const notice = view.appendChild(el('p', 'rk-manuscript__note', note));
+            notice.dataset[flag] = '';
+        }
         const reader = el('div', 'rk-manuscript__reader');
         reader.dataset.rkReader = '';
-        if (comparison.type === 'html') reader.appendChild(runtime.sanitizeHtml(comparison.suggested));
+        if (String(comparison.suggested ?? '').trim() === '') reader.appendChild(el('span', 'rk-manuscript__empty', labels.empty));
+        else if (comparison.type === 'html') reader.appendChild(runtime.sanitizeHtml(comparison.suggested));
         else reader.appendChild(el('div', 'rk-manuscript__line', comparison.suggested));
         view.appendChild(reader);
         container.appendChild(view);
     };
+    const rewrittenView = (container, comparison, share) => plainView(container, comparison,
+        labels.rewritten.replace('{percent}', String(Math.min(100, Math.round(share * 100)))), 'rkRewritten');
 
-    runtime.renderManuscript = (container, comparison) => {
+    // compact: just the marked text, for short fields. No tools or rail, and marks however much changed.
+    runtime.renderManuscript = (container, comparison, { compact = false } = {}) => {
         if (!(container instanceof HTMLElement)) return;
         container.rkManuscriptObserver?.disconnect();
         container.innerHTML = '';
         container.dataset.rkCompareType = 'manuscript';
         const result = diffManuscript(comparison);
-        if (!result || result.changedShare > REWRITE_THRESHOLD) {
-            rewrittenView(container, comparison, result ? result.changedShare : 1);
+        if (!result || (!compact && result.changedShare > REWRITE_THRESHOLD)) {
+            if (compact) plainView(container, comparison, '', '');
+            else rewrittenView(container, comparison, result ? result.changedShare : 1);
             return;
         }
         const { blocks, changes } = result;
+        if (compact) {
+            const view = el('div', 'rk-manuscript rk-manuscript--compact');
+            view.dataset.rkManuscript = '';
+            const reader = view.appendChild(el('div', 'rk-manuscript__reader'));
+            reader.dataset.rkReader = '';
+            drawBlocks(reader, blocks);
+            container.appendChild(view);
+            return;
+        }
         const view = el('div', 'rk-manuscript');
         view.dataset.rkManuscript = '';
 
@@ -465,6 +483,41 @@
         }
         requestAnimationFrame(settle);
         settle();
+    };
+
+    // The suggested value as the dialog shows it: marked against the current value, with the change rail when it's big.
+    // A field that's empty now shows the new text plainly, with no note: every word would be marked.
+    runtime.renderMarkedSuggestion = (container, comparison) => {
+        const isEmpty = (value) => (comparison.type === 'html' ? toBlocks(value, 'html').length === 0 : String(value ?? '').trim() === '');
+        if (isEmpty(comparison.current)) {
+            container.rkManuscriptObserver?.disconnect();
+            container.innerHTML = '';
+            plainView(container, comparison, '', '');
+            return;
+        }
+        runtime.renderManuscript(container, comparison, { compact: !runtime.isManuscriptComparison(comparison) });
+    };
+
+    // How many visible characters of the suggestion come before a point in a marked view, and whether a space comes
+    // right before it. Removed words and labels aren't part of it and whitespace isn't counted, so the same point can
+    // be found again in the editor: {count, space}.
+    runtime.markedTextOffset = (root, node, offset) => {
+        const range = document.createRange();
+        range.setStart(root, 0);
+        range.setEnd(node, offset);
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+            acceptNode: (text) => (text.parentElement?.closest('del, .rk-manuscript__tag, .rk-manuscript__note') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+        });
+        let count = 0;
+        let space = false;
+        while (walker.nextNode()) {
+            const text = walker.currentNode;
+            if (!range.intersectsNode(text)) break;
+            const value = text === range.endContainer ? text.nodeValue.slice(0, range.endOffset) : text.nodeValue;
+            count += value.replace(/\s+/g, '').length;
+            if (value) space = /\s$/.test(value);
+        }
+        return { count, space };
     };
 
     runtime.diffManuscript = diffManuscript;

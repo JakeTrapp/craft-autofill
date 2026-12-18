@@ -52,6 +52,11 @@
 
             const titles = normalizeRelatedTitles(suggestion?.value ?? {});
             list.innerHTML = '';
+            // Chips the field doesn't have yet are marked, like the comparison marks removed ones.
+            const comparison = suggestion?.comparison;
+            const currentTitles = comparison?.type === 'elements' && Array.isArray(comparison.current) && !comparison.currentUnavailable
+                ? new Set(comparison.current.map((item) => asString(item?.title).trim()))
+                : null;
 
             titles.forEach((title) => {
                 const chip = document.createElement('span');
@@ -63,6 +68,11 @@
                 label.className = 'rk-related-chip__label';
                 label.textContent = title;
                 chip.appendChild(label);
+                if (currentTitles && !currentTitles.has(title)) {
+                    chip.classList.add('is-added');
+                    chip.appendChild(document.createElement('span')).className = 'rk-related-chip__badge';
+                    chip.lastChild.textContent = runtime.comparisonLabels?.added || 'Added';
+                }
 
                 const remove = document.createElement('button');
                 remove.type = 'button';

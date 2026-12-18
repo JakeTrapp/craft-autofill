@@ -2,8 +2,28 @@
 .rk-modal [data-rk-accept-all][hidden], .rk-modal [data-rk-meta][hidden], .rk-modal [data-rk-notice][hidden], .rk-modal [data-rk-compare][hidden] { display: none !important; }
 .rk-modal__meta { margin: -6px 0 0; font-size: 12px; line-height: 1.4; color: #67778a; }
 .rk-modal__notice { margin: 0; padding: 8px 10px; border-radius: 4px; background: #fff7e6; color: #8a5300; font-size: 12px; line-height: 1.4; }
-.rk-modal__edit > summary { cursor: pointer; font-size: 12px; font-weight: 600; color: #4c5d70; margin-bottom: 6px; }
-.rk-modal__edit:not(.rk-modal__edit--collapsible) > summary { display: none; }
+
+/* The current and suggested values. Default view: the suggestion alone. Side by side: two columns. */
+.rk-review { display: grid; gap: 12px; }
+.rk-review--columns { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+@media (max-width: 640px) { .rk-review--columns { grid-template-columns: minmax(0, 1fr); } }
+.rk-review__side { display: grid; gap: 6px; align-content: start; min-width: 0; }
+.rk-review__side[hidden], .rk-review__heading[hidden], .rk-review [data-rk-heading-label][hidden], .rk-review [data-rk-edit][hidden], .rk-review [data-rk-marked][hidden], .rk-review [data-rk-editor][hidden] { display: none !important; }
+.rk-review__heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 26px; font-size: 11px; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; color: #67778a; }
+.rk-review__side--suggested > .rk-review__heading { color: #23613a; }
+.rk-review__edit { min-height: 24px; padding: 2px 10px; font-size: 12px; letter-spacing: 0; text-transform: none; }
+.rk-review__value--text { padding: 10px 14px; border: 1px solid #dce2e8; border-radius: 6px; background: #fbfcfd; max-height: min(52vh, 440px); overflow: auto; font-size: 14px; line-height: 1.6; }
+.rk-review__value[inert] { cursor: default; }
+/* Clicking the marked suggestion edits it; the editor opens at the same height. */
+.rk-review__marked { cursor: text; border-radius: 6px; }
+.rk-review__marked:focus-visible { outline: 2px solid #3f72af; outline-offset: 2px; }
+.rk-review__marked:hover .rk-manuscript__reader, .rk-review__marked:hover .rk-manuscript__frame { border-color: #9fb0c4; }
+.rk-review__marked .rk-manuscript__rail, .rk-review__marked .rk-manuscript__tools { cursor: default; }
+.rk-review [data-rk-editor] textarea, .rk-review [data-rk-editor] .rk-richtext-editor { min-height: var(--rk-edit-height, 64px); }
+.rk-modal--side-by-side .rk-review [data-rk-editor] .rk-richtext-editor { max-height: none; }
+.rk-manuscript--compact .rk-manuscript__reader, .rk-manuscript--rewritten .rk-manuscript__reader { max-height: 260px; border: 1px solid #dce2e8; border-radius: 6px; background: #fff; }
+.rk-modal--side-by-side .rk-manuscript--compact .rk-manuscript__reader, .rk-modal--side-by-side .rk-manuscript--rewritten .rk-manuscript__reader { max-height: min(52vh, 440px); }
+.rk-manuscript__empty { color: #8b97a6; font-style: italic; }
 
 .rk-compare { display: grid; gap: 6px; }
 .rk-compare__toolbar { display: flex; justify-content: flex-end; margin-bottom: 6px; }
@@ -85,9 +105,6 @@ summary.rk-compare__block-head { cursor: pointer; }
 .rk-modal--side-by-side .rk-compare__heading { padding: 8px 14px; font-size: 12px; }
 .rk-modal--side-by-side .rk-compare__cell { max-height: none; min-height: 120px; padding: 14px 16px; font-size: 15px; line-height: 1.65; }
 .rk-modal--side-by-side .rk-compare__items--grid { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
-/* Side by side labels the editor below the columns so it's clear it changes what Accept saves. */
-.rk-modal--side-by-side .rk-modal__edit:not(.rk-modal__edit--collapsible) > summary { display: block; list-style: none; pointer-events: none; }
-.rk-modal--side-by-side .rk-modal__edit > summary::-webkit-details-marker { display: none; }
 .rk-compare__group { display: grid; gap: 14px; }
 .rk-compare__group-item > .rk-compare__nested-label { margin-bottom: 6px; }
 
@@ -100,7 +117,6 @@ summary.rk-compare__block-head { cursor: pointer; }
 .rk-manuscript__arrow { min-width: 28px; min-height: 28px; padding: 0 6px; }
 .rk-manuscript__frame { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 30px; border: 1px solid #dce2e8; border-radius: 6px; background: #fff; overflow: hidden; }
 .rk-manuscript__reader { max-height: min(52vh, 440px); overflow: auto; padding: 10px 14px; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; overscroll-behavior: contain; }
-.rk-manuscript--rewritten .rk-manuscript__reader { border: 1px solid #dce2e8; border-radius: 6px; background: #fff; }
 .rk-manuscript__reader:focus-visible { outline: 2px solid #5b8bd4; outline-offset: -2px; }
 .rk-manuscript__reader > :first-child { margin-top: 0; }
 .rk-manuscript__reader > :last-child { margin-bottom: 0; }
@@ -126,3 +142,13 @@ summary.rk-compare__block-head { cursor: pointer; }
 .rk-manuscript__rail-mark[aria-current] { border-color: #3f6fb5; background: #3f6fb5; color: #fff; z-index: 1; }
 .rk-manuscript__rail-mark:focus-visible { outline: 2px solid #3f6fb5; outline-offset: 1px; z-index: 2; }
 .rk-manuscript__note { margin: 0; padding: 8px 10px; border-radius: 4px; background: #eef3f9; color: #34506f; font-size: 12px; line-height: 1.4; }
+
+/* Lightswitch: the kit's own toggle, read-only (disabled) on the Current side. */
+.rk-switch { position: relative; display: inline-block; width: 40px; height: 24px; padding: 0; border: 0; border-radius: 12px; background: #9aa5b1; cursor: pointer; transition: background-color .15s; vertical-align: middle; }
+.rk-switch.on { background: #2f9e62; }
+.rk-switch__handle { position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, .25); transition: transform .15s; }
+.rk-switch.on .rk-switch__handle { transform: translateX(16px); }
+.rk-switch:focus-visible { outline: 2px solid #3f6fb5; outline-offset: 2px; }
+.rk-switch:disabled { cursor: default; opacity: .6; }
+.rk-modal [data-rk-editor] .rk-related-chip.is-added { border-color: #6cc08b; background: #effaf2; }
+.rk-related-chip__badge { padding: 0 5px; border-radius: 999px; background: #c8eed4; color: #14532d; font-size: 10px; font-weight: 700; text-transform: uppercase; }

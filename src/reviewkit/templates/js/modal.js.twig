@@ -26,6 +26,11 @@
         let spotlightFrame = null;
         // Side by side expands the dialog to the full screen and shows the current and suggested values in columns.
         let sideBySide = false;
+        // Text suggestions show their marks until clicked; then the editor takes their place until focus leaves it.
+        let markable = false;
+        let editInPlace = false;
+        let editing = false;
+        let editorBlocked = false;
         const instanceIdAttr = String(instanceId || '').trim();
 
         const byField = (selector) => {
@@ -81,7 +86,11 @@
             modalState.meta = modalState.modal.querySelector('[data-rk-meta]');
             modalState.notice = modalState.modal.querySelector('[data-rk-notice]');
             modalState.compare = modalState.modal.querySelector('[data-rk-compare]');
-            modalState.editorToggle = modalState.modal.querySelector('[data-rk-editor-toggle]');
+            modalState.currentSide = modalState.modal.querySelector('[data-rk-current-side]');
+            modalState.current = modalState.modal.querySelector('[data-rk-current]');
+            modalState.suggestedSide = modalState.modal.querySelector('[data-rk-suggested-side]');
+            modalState.marked = modalState.modal.querySelector('[data-rk-marked]');
+            modalState.edit = modalState.modal.querySelector('[data-rk-edit]');
             modalState.sideBySide = modalState.modal.querySelector('[data-rk-side-by-side]');
             const acceptAllButton = modalState.modal.querySelector('[data-rk-accept-all]');
             if (acceptAllButton) acceptAllButton.hidden = typeof acceptAll !== 'function';
@@ -410,7 +419,8 @@
                     modalState.errors.hidden = true;
                 }
             }
-            modalState.editor.hidden = readonly && validationErrors.length > 0;
+            editorBlocked = readonly && validationErrors.length > 0;
+            modalState.editor.hidden = editorBlocked;
             runtime.renderReviewEditor({
                 suggestion: current,
                 container: modalState.editor,
@@ -432,45 +442,289 @@
                 modalState.notice.hidden = !current.notice;
             }
             const collapsedEditor = comparisons && Boolean(current?.reviewEditor?.collapsed);
-            // Big text fields show their suggestion once with the changes marked; editing stays behind the toggle.
-            const manuscript = comparisons && !sideBySide && !collapsedEditor && typeof runtime.isManuscriptComparison === 'function'
-                && runtime.isManuscriptComparison(current.comparison);
+            markable = comparisons && !collapsedEditor && isMarkable(current);
+            // Without marks to show, a collapsed editor (Matrix, assets) still waits for its Edit control.
+            editInPlace = markable || (collapsedEditor && !editorBlocked);
             // Every field can be viewed side by side, so the button (and the way back) is always there, unless the
             // caller turned comparisons off.
             if (modalState.sideBySide instanceof HTMLElement) {
                 modalState.sideBySide.hidden = !comparisons;
             }
             if (modalState.compare instanceof HTMLElement) {
-                // The compact dialog shows the editor, like it always has. The comparison appears side by side, or
-                // straight away for structured values (Matrix, assets) whose editor is collapsed.
-                const showComparison = comparisons && (sideBySide || manuscript || (collapsedEditor && Boolean(current.comparison)));
+                // Structured values (Matrix, assets) whose editor is collapsed keep their own comparison.
+                const showComparison = collapsedEditor && Boolean(current.comparison);
                 modalState.compare.hidden = !showComparison;
-                if (manuscript) runtime.renderManuscript(modalState.compare.querySelector('[data-rk-compare-body]'), current.comparison);
-                else if (showComparison) renderComparison(current);
+                if (showComparison) runtime.renderComparison(modalState.compare.querySelector('[data-rk-compare-body]'), current.comparison);
             }
-            if (modalState.editorToggle instanceof HTMLDetailsElement) {
-                modalState.editorToggle.classList.toggle('rk-modal__edit--collapsible', collapsedEditor || manuscript);
-                modalState.editorToggle.open = !(collapsedEditor || manuscript) || (Array.isArray(current.validationErrors) && current.validationErrors.length > 0);
+            // Column labels only matter side by side. Text is edited by clicking it, so only a collapsed editor
+            // (Matrix, assets) gets an Edit control, and its row shows without the label in the default view.
+            const columns = comparisons && sideBySide && !collapsedEditor;
+            const editButton = collapsedEditor && editInPlace;
+            modalState.modal.querySelectorAll('[data-rk-heading]').forEach((heading) => { heading.hidden = !(columns || editButton); });
+            modalState.modal.querySelectorAll('[data-rk-heading-label]').forEach((label) => { label.hidden = !columns; });
+            if (modalState.edit instanceof HTMLElement) modalState.edit.hidden = !editButton;
+            renderCurrentSide(current, comparisons && sideBySide && !collapsedEditor);
+            if (markable) drawMarks(current);
+            setEditing(Boolean(collapsedEditor && current.validationErrors?.length));
+        };
+
+        // Short and long text alike: the suggestion is shown marked against the current value, and edited in place.
+        const isMarkable = (current) => {
+            const comparison = current?.comparison;
+            const editor = current?.reviewEditor || {};
+            return Boolean(comparison) && ['text', 'html'].includes(comparison.type) && !comparison.currentUnavailable
+                && (editor.type || 'textarea') === 'textarea' && editor.displayMode !== 'json'
+                && !(Array.isArray(current.validationErrors) && current.validationErrors.length)
+                && typeof runtime.renderMarkedSuggestion === 'function';
+        };
+
+        // Marks always compare the current value with what the editor holds now, so they include edits.
+        const drawMarks = (current) => {
+            if (!(modalState.marked instanceof HTMLElement) || !(modalState.editor instanceof HTMLElement)) return;
+            const richText = String(current.reviewEditor?.displayMode || '').toLowerCase() === 'richtext';
+            runtime.renderMarkedSuggestion(modalState.marked, {
+                ...current.comparison,
+                type: richText ? 'html' : current.comparison.type,
+                suggested: runtime.readReviewEditorValue({ suggestion: current, container: modalState.editor }),
+            });
+        };
+
+        const setEditing = (on) => {
+            editing = Boolean(on) && editInPlace;
+            if (!editing && modalState.editor instanceof HTMLElement) modalState.editor.style.marginTop = '';
+            if (modalState.marked instanceof HTMLElement) {
+                modalState.marked.hidden = !markable || editing;
+                // Keyboard users reach the marked text with Tab and open it with Enter.
+                if (markable) modalState.marked.tabIndex = 0;
+                else modalState.marked.removeAttribute('tabindex');
+            }
+            if (modalState.editor instanceof HTMLElement) modalState.editor.hidden = editorBlocked || (editInPlace && !editing);
+            modalState.modal?.classList.toggle('is-editing', editing);
+            if (modalState.edit instanceof HTMLElement) {
+                modalState.edit.textContent = editing ? modalState.edit.dataset.doneLabel : modalState.edit.dataset.editLabel;
+                modalState.edit.setAttribute('aria-expanded', String(editing));
             }
         };
 
-        const renderComparison = (current, suggestedOverride = undefined) => {
-            const body = modalState.compare?.querySelector('[data-rk-compare-body]');
-            if (!body || typeof runtime.renderComparison !== 'function') return;
-            // Plugins should always send a comparison; without one, still show the suggestion next to a clear note.
-            const base = current.comparison || { type: typeof current.value === 'string' ? 'text' : 'json', current: '', suggested: current.value, currentUnavailable: true };
-            const comparison = suggestedOverride === undefined ? base : { ...base, suggested: suggestedOverride };
-            runtime.renderComparison(body, comparison);
+        // Fields with a control (a toggle, a select, options, a date) show it on the Current side too, read-only.
+        const SINGLE_CHOICE = ['dropdown', 'radioButtons', 'buttonGroup'];
+        const MULTI_CHOICE = ['checkboxes', 'multiselect'];
+        const currentControlValue = (current) => {
+            const comparison = current.comparison;
+            const type = String(current.reviewEditor?.type || '');
+            if (!comparison || comparison.currentUnavailable) return undefined;
+            const controls = ['lightswitch', 'date', 'datetime', 'time', 'range', 'money', ...SINGLE_CHOICE, ...MULTI_CHOICE];
+            if (!controls.includes(type)) return undefined;
+            if (Object.prototype.hasOwnProperty.call(comparison, 'currentValue')) {
+                // An empty range has no position to show; its text says "empty" instead.
+                const empty = comparison.currentValue === '' || comparison.currentValue === null;
+                return type === 'range' && empty ? undefined : comparison.currentValue;
+            }
+            if (type === 'range' || type === 'money') {
+                // Without currentValue, only a plain amount ("40", "10 USD") is safe to put in the control.
+                const amount = String(comparison.current ?? '').replace(/[^\d.,-]/g, '');
+                return /^-?\d+(\.\d+)?$/.test(amount) ? amount : undefined;
+            }
+            if (comparison.type === 'elements' && Array.isArray(comparison.current)) {
+                const ids = comparison.current.map((item) => String(item?.id ?? ''));
+                if (SINGLE_CHOICE.includes(type)) return ids[0] ?? '';
+                if (MULTI_CHOICE.includes(type)) return ids;
+            }
+            return type === 'lightswitch' ? comparison.current : undefined;
         };
 
-        // While side by side, edits to a text value update the suggested column as you type.
-        const refreshLiveComparison = () => {
+        const renderCurrentSide = (current, show) => {
+            const side = modalState.currentSide;
+            const target = modalState.current;
+            if (!(side instanceof HTMLElement) || !(target instanceof HTMLElement)) return;
+            side.hidden = !show;
+            modalState.modal.querySelector('[data-rk-review]')?.classList.toggle('rk-review--columns', show);
+            target.inert = false;
+            target.innerHTML = '';
+            target.className = 'rk-review__value';
+            if (!show) return;
+            const value = currentControlValue(current);
+            if (value !== undefined) {
+                runtime.renderReviewEditor({ suggestion: { ...current, value, validationErrors: [] }, container: target });
+                // Read-only, and without ids or label targets that would steal clicks meant for the suggested side.
+                target.inert = true;
+                target.querySelectorAll('input, select, textarea, button').forEach((control) => { control.disabled = true; });
+                target.querySelectorAll('[contenteditable]').forEach((node) => node.setAttribute('contenteditable', 'false'));
+                target.querySelectorAll('[id]').forEach((node) => node.removeAttribute('id'));
+                target.querySelectorAll('label[for]').forEach((node) => node.removeAttribute('for'));
+                return;
+            }
+            // Plugins should always send a comparison; without one, the current value is unknown.
+            const comparison = current.comparison || { type: 'text', current: '', suggested: '', currentUnavailable: true };
+            target.classList.add('rk-review__value--text', 'rk-compare');
+            if (typeof runtime.renderComparisonSide === 'function') runtime.renderComparisonSide(target, comparison, 'current');
+        };
+
+        // Index just after `count` visible (non-space) characters of text, and past the spaces after them when the
+        // point followed a space; -1 when the text has fewer.
+        const indexAfter = (text, { count, space }) => {
+            let seen = 0;
+            let i = 0;
+            for (; i < text.length && seen < count; i++) {
+                if (!/\s/.test(text[i])) seen++;
+            }
+            if (seen < count) return -1;
+            while (space && i < text.length && /\s/.test(text[i])) i++;
+            return i;
+        };
+
+        // Puts the caret at a point from markedTextOffset() (where the marked text was clicked), or at the end.
+        const placeCaret = (input, point) => {
+            input.focus({ preventScroll: true });
+            if (input instanceof HTMLTextAreaElement || input instanceof HTMLInputElement) {
+                const at = point === null ? -1 : indexAfter(input.value, point);
+                const position = at < 0 ? input.value.length : at;
+                input.setSelectionRange(position, position);
+                if (input instanceof HTMLTextAreaElement && input.scrollHeight > input.clientHeight) {
+                    // Measure the caret's height by briefly cutting the text there, then bring it into view.
+                    const full = input.value;
+                    input.value = full.slice(0, position);
+                    const caretTop = input.scrollHeight;
+                    input.value = full;
+                    input.setSelectionRange(position, position);
+                    input.scrollTop = Math.max(0, caretTop - input.clientHeight / 2);
+                }
+                return;
+            }
+            const range = document.createRange();
+            range.selectNodeContents(input);
+            range.collapse(false);
+            if (point !== null) {
+                const walker = document.createTreeWalker(input, NodeFilter.SHOW_TEXT);
+                let remaining = point.count;
+                while (walker.nextNode()) {
+                    const node = walker.currentNode;
+                    const at = indexAfter(node.nodeValue, { count: remaining, space: point.space });
+                    // A point at the very end of a text node belongs to the next one when a space follows it.
+                    if (at >= 0 && !(at === node.nodeValue.length && point.space && remaining > 0)) {
+                        range.setStart(node, at);
+                        range.collapse(true);
+                        break;
+                    }
+                    remaining -= node.nodeValue.replace(/\s+/g, '').length;
+                }
+            }
+            const selection = window.getSelection();
+            selection?.removeAllRanges();
+            selection?.addRange(range);
+            const anchor = range.startContainer.nodeType === Node.TEXT_NODE ? range.startContainer.parentElement : range.startContainer;
+            if (anchor instanceof HTMLElement && anchor !== input) {
+                const box = anchor.getBoundingClientRect();
+                const frame = input.getBoundingClientRect();
+                if (box.top < frame.top || box.bottom > frame.bottom) input.scrollTop += box.top - frame.top - input.clientHeight / 3;
+            }
+        };
+
+        // Where the caret is on screen (its line's middle), or null when the browser can't say.
+        const caretScreenY = (input) => {
+            if (input instanceof HTMLTextAreaElement) {
+                // Measure the text up to the caret in a collapsed copy of the textarea's own box.
+                const style = getComputedStyle(input);
+                const probe = document.createElement('textarea');
+                probe.setAttribute('aria-hidden', 'true');
+                probe.tabIndex = -1;
+                probe.style.cssText = `position:fixed;left:-9999px;top:0;visibility:hidden;height:0;min-height:0;overflow:hidden;box-sizing:${style.boxSizing};`
+                    + `width:${input.getBoundingClientRect().width}px;padding:${style.padding};border:${style.border};font:${style.font};`
+                    + `letter-spacing:${style.letterSpacing};line-height:${style.lineHeight};white-space:${style.whiteSpace};word-break:${style.wordBreak};overflow-wrap:${style.overflowWrap};`;
+                probe.value = input.value.slice(0, input.selectionStart);
+                document.body.appendChild(probe);
+                const contentBottom = probe.scrollHeight - parseFloat(style.paddingBottom || '0');
+                probe.remove();
+                const line = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.4;
+                return input.getBoundingClientRect().top + parseFloat(style.borderTopWidth || '0') + contentBottom - input.scrollTop - line / 2;
+            }
+            const selection = window.getSelection();
+            if (!selection?.rangeCount) return null;
+            const range = selection.getRangeAt(0);
+            let box = range.getClientRects()[0];
+            if (!box) {
+                const holder = range.startContainer.nodeType === Node.TEXT_NODE ? range.startContainer.parentElement : range.startContainer;
+                box = holder instanceof Element ? holder.getBoundingClientRect() : null;
+            }
+            return box ? box.top + box.height / 2 : null;
+        };
+
+        // Scrolls the editor (then what holds it) so the caret sits at screenY: where the click was, so nothing moves.
+        const keepCaretAt = (input, screenY) => {
+            const caretY = caretScreenY(input);
+            if (caretY === null || !Number.isFinite(screenY)) return;
+            let delta = caretY - screenY;
+            let node = input;
+            while (node instanceof Element && Math.abs(delta) >= 1 && node !== modalState.modal) {
+                const before = node.scrollTop;
+                node.scrollTop = before + delta;
+                delta -= node.scrollTop - before;
+                node = node.assignedSlot || node.parentElement || node.getRootNode()?.host || null;
+            }
+            // Text that already sits at the top can't scroll down: the marks' toolbar was above it. Nudge the editor
+            // down by what's left (a line or so), until editing ends.
+            if (delta < -1 && modalState.editor instanceof HTMLElement) modalState.editor.style.marginTop = `${Math.min(-delta, 120)}px`;
+        };
+
+        const startEditing = (point = null) => {
+            if (!editInPlace || editing) return;
+            let caret = null;
+            let anchorY = point?.y;
+            if (markable && modalState.marked instanceof HTMLElement && typeof runtime.markedTextOffset === 'function') {
+                const reader = modalState.marked.querySelector('[data-rk-reader]') || modalState.marked;
+                // Without a click, the editor opens at the change in view.
+                const target = point || modalState.marked.querySelector('.is-current');
+                if (point) caret = runtime.markedTextOffset(reader, point.node, point.offset);
+                else if (target) {
+                    caret = runtime.markedTextOffset(reader, target, 0);
+                    const box = target.getBoundingClientRect();
+                    anchorY = box.top + box.height / 2;
+                }
+                // The editor opens at the size of the text it replaces, so nothing jumps.
+                const height = Math.round(modalState.marked.getBoundingClientRect().height);
+                modalState.suggestedSide?.style.setProperty('--rk-edit-height', `${Math.max(64, height)}px`);
+            }
+            setEditing(true);
+            const input = modalState.editor?.querySelector('[contenteditable="true"], textarea, input:not([type="hidden"]), select, button');
+            if (markable && input instanceof HTMLElement) {
+                placeCaret(input, caret);
+                if (anchorY !== undefined) keepCaretAt(input, anchorY);
+            }
+            else if (input instanceof HTMLElement) input.focus();
+        };
+
+        const stopEditing = () => {
+            if (!editing) return;
             const current = suggestions[currentIndex];
-            const type = current?.comparison?.type || (typeof current?.value === 'string' ? 'text' : '');
-            if (!sideBySide || !['text', 'html'].includes(type) || !(modalState.editor instanceof HTMLElement)) return;
-            renderComparison(current, runtime.readReviewEditorValue({ suggestion: current, container: modalState.editor }));
+            if (current && markable) drawMarks(current);
+            setEditing(false);
         };
-        modalState.editor?.addEventListener('input', refreshLiveComparison);
+
+        modalState.marked?.addEventListener('click', (event) => {
+            // Rail marks, arrows and links keep their own meaning; selecting text to copy isn't editing.
+            if (!(event.target instanceof Element) || event.target.closest('button, a')) return;
+            if (window.getSelection && !window.getSelection().isCollapsed) return;
+            const caret = document.caretPositionFromPoint?.(event.clientX, event.clientY);
+            const range = caret ? null : document.caretRangeFromPoint?.(event.clientX, event.clientY);
+            const node = caret ? caret.offsetNode : range?.startContainer;
+            const offset = caret ? caret.offset : range?.startOffset;
+            startEditing(node && modalState.marked.contains(node) ? { node, offset, y: event.clientY } : null);
+        });
+        modalState.marked?.addEventListener('keydown', (event) => {
+            if (event.target !== modalState.marked || (event.key !== 'Enter' && event.key !== ' ')) return;
+            event.preventDefault();
+            startEditing();
+        });
+        // The Edit/Done control keeps focus where it is, so pressing Done doesn't first end editing on its own.
+        modalState.edit?.addEventListener('mousedown', (event) => event.preventDefault());
+        modalState.edit?.addEventListener('click', () => (editing ? stopEditing() : startEditing()));
+        // Marked text goes back to its marks when focus leaves the editor; a collapsed editor waits for Done.
+        modalState.editor?.addEventListener('focusout', (event) => {
+            if (!markable) return;
+            const next = event.relatedTarget;
+            if (next instanceof Node && (modalState.editor.contains(next) || next === modalState.edit)) return;
+            stopEditing();
+        });
 
         const setSideBySide = (on) => {
             sideBySide = Boolean(on);
@@ -481,13 +735,11 @@
                 clearSpotlight();
                 if (typeof runtime.clearFieldHighlight === 'function') runtime.clearFieldHighlight();
             }
-            // Only the comparison and placement change, so edits in progress are kept.
+            // Only the layout changes, so edits in progress are kept (and their marks redrawn).
             const current = suggestions[currentIndex];
             if (!current) return;
             renderContext(current);
-            if (sideBySide) {
-                refreshLiveComparison();
-            } else {
+            if (!sideBySide) {
                 focusMatchedField(current.matchedHandle, { root: fieldRoot, positionReviewModal: positionBelowField });
             }
         };
