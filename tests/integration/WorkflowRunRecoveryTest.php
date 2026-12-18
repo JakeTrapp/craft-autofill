@@ -274,7 +274,7 @@ final class WorkflowRunRecoveryTest extends Unit
         });
     }
 
-    public function testUnavailableRequiredContextStopsGenerationBeforeQueueing(): void
+    public function testRestrictedContextIsLeftOutAndTheRunStillQueues(): void
     {
         $this->scenario(function($plugin, $workflow, $fixture, $actor, $provider) {
             $editor = $this->editor($fixture);
@@ -283,14 +283,11 @@ final class WorkflowRunRecoveryTest extends Unit
             $workflow->contextRows = [['fieldUid' => $fixture['targetUid'], 'enabled' => true]];
             self::assertTrue($plugin->getWorkflowService()->saveWorkflow($workflow));
             $this->restrictTargetToAdmins($fixture);
-            try {
-                $plugin->getWorkflowRunService()->start($workflow, TestProject::reloadEntry($fixture['entry']), $editor);
-                self::fail('Restricted context was allowed.');
-            } catch (\RuntimeException $error) {
-                self::assertStringContainsString('context field is unavailable', $error->getMessage());
-            }
+            $entry = TestProject::reloadEntry($fixture['entry']);
+            $run = $plugin->getWorkflowRunService()->start($workflow, $entry, $editor);
+            self::assertSame('queued', $run->status);
+            self::assertSame([], Json::decode($run->definitionJson)['contextRows']);
             self::assertSame(0, $provider->calls);
-            self::assertFalse(WorkflowRunRecord::find()->where(['workflowId' => $workflow->id])->exists());
         });
     }
 

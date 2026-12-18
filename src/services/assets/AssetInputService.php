@@ -354,7 +354,7 @@ class AssetInputService
         $field = $asset->getFieldLayout()?->getFieldByHandle($key);
         if ($field !== null && !in_array($key, ['title', 'filename', 'alt', 'altText', 'dateCreated', 'size'], true) && $user !== null) {
             $scope = new \jtdev\craftautofill\models\Workflow(['scope' => 'asset', 'volumeUid' => (string)$asset->getVolume()->uid]);
-            if (!\jtdev\craftautofill\AutofillPlugin::getInstance()->getWorkflowAccess()->canUseField($scope, (string)($field->layoutElement->uid ?? $field->uid), $user, $asset)) {
+            if (!\jtdev\craftautofill\AutofillPlugin::getInstance()->getWorkflowAccess()->canUseField($scope, (string)($field->layoutElement->uid ?? $field->uid), $user, $asset, context: true)) {
                 throw new RuntimeException('A required asset metadata field is unavailable to you.');
             }
         }

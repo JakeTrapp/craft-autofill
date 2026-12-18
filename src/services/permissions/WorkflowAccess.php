@@ -169,9 +169,17 @@ class WorkflowAccess extends Component
         return false;
     }
 
-    /** Field conditions may depend on the actual content, so check again when a run executes. */
-    public function canUseField(Workflow $workflow, string $uid, User $user, ?ElementInterface $element = null, bool $write = false): bool
+    /**
+     * Field conditions may depend on the actual content, so check again when a run executes.
+     *
+     * With an element, Craft's visibility applies: the field's and its tab's user conditions (who is looking)
+     * and their element conditions (what the content holds, e.g. "show when Sidebar 2 has content").
+     * Pass `context: true` to read a workflow context field: element conditions are ignored, so a field that
+     * only hides because of the content stays readable, while user and tab user conditions still decide access.
+     */
+    public function canUseField(Workflow $workflow, string $uid, User $user, ?ElementInterface $element = null, bool $write = false, bool $context = false): bool
     {
+        if ($context && $write) throw new \InvalidArgumentException('Context reads cannot also be writes.');
         if (str_starts_with($uid, '__native__:')) {
             $native = substr($uid, 11);
             // Craft 5 authorizes canonical and draft saves through the target element.
@@ -184,13 +192,15 @@ class WorkflowAccess extends Component
             ? Craft::$app->getVolumes()->getVolumeByUid($workflow->volumeUid)?->getFieldLayout()
             : Craft::$app->getEntries()->getEntryTypeByUid($workflow->entryTypeUid)?->getFieldLayout());
         if ($layout === null) return false;
-        $fields = $element === null ? $layout->getCustomFields() : $this->visibleCustomFields($layout, $element, $user);
+        $fields = $element === null || $context ? $layout->getCustomFields() : $this->visibleCustomFields($layout, $element, $user);
         foreach ($fields as $field) {
             if ((string)($field->layoutElement->uid ?? $field->uid) !== $uid) continue;
             $layoutElement = $field->layoutElement;
             if ($layoutElement === null) return true;
-            if ($element === null) {
-                if ($user->admin) return true;
+            // Without an element (settings screens), administrators see every field. A context read on real
+            // content checks user conditions for everyone, the same way Craft's own form does for that user.
+            if ($element === null || $context) {
+                if ($element === null && $user->admin) return true;
                 $condition = $layoutElement->getUserCondition();
                 if ($condition !== null && !$condition->matchElement($user)) return false;
                 foreach ($layout->getTabs() as $tab) {

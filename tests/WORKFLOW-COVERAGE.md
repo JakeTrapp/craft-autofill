@@ -23,7 +23,9 @@ These checks use deterministic providers and the marked disposable database. No 
 | Upgrade actual 1.0.7 Lite/Pro installations | Field configuration becomes a public admin-managed workflow; references, edition and existing content survive; migration repeats safely | `tests/upgrade/run`, separate legacy/current processes |
 | Permission revoked during generation | No automatic save using stale permissions | Craft recovery test |
 | Reviewer cannot access a field | Its value is absent from the payload and actionable count | Craft recovery tests |
-| Required context is unavailable | Stop before queueing or contacting a provider | Craft recovery test |
+| Context field hidden by a content condition | Still sent with its saved value, even if stale; for admins and editors | `HiddenContextFieldsTest` |
+| Context field the actor can't access (user or tab user condition, unviewable asset) | Left out; the run still queues and generates, even with no context left | `HiddenContextFieldsTest`, Craft recovery test |
+| Output field hidden by a content condition | Skipped as before; a workflow with no remaining outputs doesn't run | `HiddenContextFieldsTest` |
 | Draft run | Saves the draft without changing canonical content | Craft recovery test |
 | Dismiss queued run | No generation; edit lock releases | Craft recovery test |
 | Regenerate | Preserve old history and create a new attributable run | Craft recovery test |

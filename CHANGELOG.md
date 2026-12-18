@@ -1,5 +1,15 @@
 # Release Notes for Autofill
 
+## Unreleased
+
+### Fixed
+
+- Fixed an issue where a workflow run failed with “A required context field is unavailable to you.” when one of its context fields was hidden on the entry by a field layout condition based on the entry’s content, such as a field that only shows once the field before it has content. Context fields now ignore those conditions and send their saved value.
+
+### Changed
+
+- A context field the user can’t access, because of a field or tab user condition or an asset they can’t view, is now left out of the run instead of stopping it. The run goes ahead with the remaining context, or with just the prompt and output fields.
+
 ## 2.5.2 - 2026-12-15
 
 ### Fixed

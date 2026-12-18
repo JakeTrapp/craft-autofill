@@ -637,37 +637,59 @@ class WorkflowRunService extends Component
         return $element;
     }
 
+    /**
+     * The part of a workflow this actor may run on this content. Context fields are optional: one the actor
+     * can't read (user or tab user condition, linked item or asset they can't view) is left out and the run
+     * goes ahead without it. Content conditions don't hide context; see WorkflowAccess::canUseField().
+     * Output fields keep Craft's full visibility and edit checks.
+     */
     public function definitionForActor(Workflow $workflow, ElementInterface $element, User $actor): Workflow
     {
         $definition = clone $workflow;
-        $access = AutofillPlugin::getInstance()->getWorkflowAccess();
-        foreach ($definition->contextRows as $row) {
-            if (($row['enabled'] ?? true) && !$access->canUseField($workflow, (string)($row['fieldUid'] ?? ''), $actor, $element)) {
-                throw new RuntimeException('A required context field is unavailable to you.');
-            }
-        }
+        $plugin = AutofillPlugin::getInstance();
+        $access = $plugin->getWorkflowAccess();
+        $assets = new \jtdev\craftautofill\services\assets\AssetInputService();
         $definition->rows = array_values(array_filter($definition->rows, static fn(array $row): bool =>
             ($row['enabled'] ?? true) && $access->canUseField($workflow, (string)($row['targetFieldUid'] ?? ''), $actor, $element, true)));
         if ($definition->rows === []) throw new RuntimeException('No output fields are available to you.');
-        $sourceUids = [];
-        foreach ($definition->contextRows as $row) if ($row['enabled'] ?? true) $sourceUids[(string)$row['fieldUid']] = true;
-        foreach ($definition->rows as $row) {
-            if (($row['enabled'] ?? true) && (($row['includeCurrentFieldValue'] ?? true) || ($row['related']['forceUseCurrentValues'] ?? false))) $sourceUids[(string)$row['targetFieldUid']] = true;
-        }
-        foreach ($element->getFieldLayout()?->getCustomFields() ?? [] as $field) {
-            $uid = (string)($field->layoutElement->uid ?? $field->uid);
-            if (!isset($sourceUids[$uid])) continue;
-            $value = $element->getFieldValue($field->handle);
-            // Relations already on the entry are visible to the editor in the field itself, so they are
-            // usable context without Elements::canView() on each target. Asset file contents are still
-            // checked by AssetInputService::collect() below. Link targets keep the check (see RelatedElementAccess).
-            if ($value instanceof \craft\fields\data\LinkData) {
-                $related = $value->getElement();
-                if ($related && !Craft::$app->getElements()->canView($related, $actor)) throw new RuntimeException('A linked context item is unavailable to you.');
+        $layoutFields = [];
+        foreach ($element->getFieldLayout()?->getCustomFields() ?? [] as $field) $layoutFields[(string)($field->layoutElement->uid ?? $field->uid)] = $field;
+        $definition->contextRows = array_values(array_filter($definition->contextRows, function(array $row) use ($workflow, $definition, $element, $actor, $access, $assets, $layoutFields, $plugin): bool {
+            if (!($row['enabled'] ?? true)) return false;
+            $uid = (string)($row['fieldUid'] ?? '');
+            if (!$access->canUseField($workflow, $uid, $actor, $element, context: true)) return false;
+            if (isset($layoutFields[$uid]) && !$this->canViewLinkedValue($element, $layoutFields[$uid], $actor)) return false;
+            // Asset context is checked on its own, so one unavailable asset field only drops that field.
+            $probe = clone $definition;
+            $probe->rows = [];
+            $probe->contextRows = [$row];
+            try {
+                $assets->collect($plugin->getWorkflowService()->asField($probe), $element, false, $actor);
+            } catch (RuntimeException) {
+                return false;
             }
+            return true;
+        }));
+        foreach ($definition->rows as $row) {
+            if (!(($row['includeCurrentFieldValue'] ?? true) || ($row['related']['forceUseCurrentValues'] ?? false))) continue;
+            $field = $layoutFields[(string)$row['targetFieldUid']] ?? null;
+            if ($field !== null && !$this->canViewLinkedValue($element, $field, $actor)) throw new RuntimeException('A linked context item is unavailable to you.');
         }
-        (new \jtdev\craftautofill\services\assets\AssetInputService())->collect(AutofillPlugin::getInstance()->getWorkflowService()->asField($definition), $element, false, $actor);
+        $assets->collect($plugin->getWorkflowService()->asField($definition), $element, false, $actor);
         return $definition;
+    }
+
+    /**
+     * Relations already on the entry are visible to the editor in the field itself, so they are usable
+     * context without Elements::canView() on each target. Asset file contents are checked by
+     * AssetInputService::collect(). Link targets keep the check (see RelatedElementAccess).
+     */
+    private function canViewLinkedValue(ElementInterface $element, \craft\base\FieldInterface $field, User $actor): bool
+    {
+        $value = $element->getFieldValue((string)$field->handle);
+        if (!$value instanceof \craft\fields\data\LinkData) return true;
+        $related = $value->getElement();
+        return !$related || Craft::$app->getElements()->canView($related, $actor);
     }
 
     private function hasPending(array $suggestions): bool
