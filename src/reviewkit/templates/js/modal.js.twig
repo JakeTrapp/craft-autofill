@@ -94,6 +94,10 @@
             modalState.sideBySide = modalState.modal.querySelector('[data-rk-side-by-side]');
             const acceptAllButton = modalState.modal.querySelector('[data-rk-accept-all]');
             if (acceptAllButton) acceptAllButton.hidden = typeof acceptAll !== 'function';
+            // Accept all sits under the arrow beside Accept, so the arrow only shows when the host offers it.
+            const acceptMenuButton = modalState.modal.querySelector('[data-rk-accept-menu]');
+            if (acceptMenuButton) acceptMenuButton.hidden = typeof acceptAll !== 'function';
+            modalState.modal.querySelector('.rk-split')?.classList.toggle('has-more', typeof acceptAll === 'function');
             if (modalState.sideBySide instanceof HTMLElement) modalState.sideBySide.hidden = !comparisons;
         }
 
@@ -124,7 +128,10 @@
             modalState.modal?.classList.toggle('is-inspecting', inspecting);
             if (modalState.inspect instanceof HTMLElement) {
                 modalState.inspect.setAttribute('aria-expanded', String(!inspecting));
-                modalState.inspect.textContent = inspecting ? modalState.inspect.dataset.suggestionLabel : modalState.inspect.dataset.inspectLabel;
+                const label = inspecting ? modalState.inspect.dataset.suggestionLabel : modalState.inspect.dataset.inspectLabel;
+                modalState.inspect.setAttribute('aria-label', label);
+                modalState.inspect.title = label;
+                modalState.inspect.classList.toggle('is-on', inspecting);
             }
             if (!inspecting && spotlightAnchor) placeReviewPanel(spotlightAnchor);
             queueSpotlightRefresh();
@@ -134,7 +141,10 @@
             const button = modalState.sideBySide;
             if (!(button instanceof HTMLElement)) return;
             button.setAttribute('aria-pressed', String(sideBySide));
-            button.textContent = sideBySide ? button.dataset.onLabel : button.dataset.offLabel;
+            const label = sideBySide ? button.dataset.onLabel : button.dataset.offLabel;
+            button.setAttribute('aria-label', label);
+            button.title = label;
+            button.classList.toggle('is-on', sideBySide);
         };
 
         const teardown = () => {
@@ -878,6 +888,19 @@
 
             if (target === modalState.backdrop) {
                 return;
+            }
+
+            const acceptOptions = modalState.modal?.querySelector('[data-rk-accept-options]');
+            const acceptMenu = modalState.modal?.querySelector('[data-rk-accept-menu]');
+            if (ownControl('[data-rk-accept-menu]')) {
+                const open = acceptOptions?.hidden !== false;
+                if (acceptOptions) acceptOptions.hidden = !open;
+                acceptMenu?.setAttribute('aria-expanded', String(open));
+                return;
+            }
+            if (acceptOptions && !acceptOptions.hidden) {
+                acceptOptions.hidden = true;
+                acceptMenu?.setAttribute('aria-expanded', 'false');
             }
 
             if (ownControl('[data-rk-close]')) {
