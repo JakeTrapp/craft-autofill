@@ -152,3 +152,8 @@ summary.rk-compare__block-head { cursor: pointer; }
 .rk-switch:disabled { cursor: default; opacity: .6; }
 .rk-modal [data-rk-editor] .rk-related-chip.is-added { border-color: #6cc08b; background: #effaf2; }
 .rk-related-chip__badge { padding: 0 5px; border-radius: 999px; background: #c8eed4; color: #14532d; font-size: 10px; font-weight: 700; text-transform: uppercase; }
+
+/* The marked text is the editor: it looks the same, with a caret and a focus ring while you type. */
+.rk-review__marked [data-rk-reader][contenteditable="true"] { cursor: text; outline: none; }
+.rk-review__marked:focus-within { box-shadow: 0 0 0 2px #3f6fb5; border-radius: 6px; }
+.rk-review__marked [contenteditable="false"] { cursor: default; user-select: text; }

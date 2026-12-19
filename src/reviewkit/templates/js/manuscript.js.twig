@@ -283,6 +283,7 @@
         if (entry.kind === 'edit' && entry.parts.length === 1 && entry.parts[0].type !== 'same' && !entry.old) {
             // A whole block added or removed.
             const mark = changeMark(entry.parts[0].change);
+            if (entry.parts[0].type === 'del') node.dataset.rkRemovedBlock = '';
             const wrapper = mark.appendChild(el(entry.parts[0].type));
             if (block.node) cloneChildren(block.node).forEach((child) => wrapper.appendChild(child));
             else wrapper.textContent = block.text;
@@ -364,7 +365,7 @@
         labels.rewritten.replace('{percent}', String(Math.min(100, Math.round(share * 100)))), 'rkRewritten');
 
     // compact: just the marked text, for short fields. No tools or rail, and marks however much changed.
-    runtime.renderManuscript = (container, comparison, { compact = false } = {}) => {
+    runtime.renderManuscript = (container, comparison, { compact = false, keepScroll = false } = {}) => {
         if (!(container instanceof HTMLElement)) return;
         container.rkManuscriptObserver?.disconnect();
         container.innerHTML = '';
@@ -448,7 +449,7 @@
             railMarks.forEach((mark, index) => { mark.style.top = `${tops[index]}px`; });
         };
 
-        const goTo = (index) => {
+        const goTo = (index, scroll = true) => {
             if (!changes.length) {
                 position.textContent = labels.none;
                 prev.disabled = true;
@@ -464,7 +465,7 @@
             if (active && (active.offsetTop < rail.scrollTop || active.offsetTop + active.offsetHeight > rail.scrollTop + rail.clientHeight)) {
                 rail.scrollTop = active.offsetTop - rail.clientHeight / 2;
             }
-            if (targets[0]) reader.scrollTop = Math.max(0, offsetIn(targets[0]) - reader.clientHeight / 3);
+            if (scroll && targets[0]) reader.scrollTop = Math.max(0, offsetIn(targets[0]) - reader.clientHeight / 3);
             position.textContent = labels.position.replace('{n}', String(currentChange + 1)).replace('{count}', String(changes.length));
             prev.disabled = currentChange === 0;
             next.disabled = currentChange === changes.length - 1;
@@ -473,9 +474,10 @@
         prev.addEventListener('click', () => goTo(currentChange - 1));
         next.addEventListener('click', () => goTo(currentChange + 1));
         railMarks.forEach((mark, index) => mark.addEventListener('click', () => goTo(index)));
-        goTo(0);
+        // Redrawn while someone edits (keepScroll): the text stays where it is rather than jumping to a change.
+        goTo(0, !keepScroll);
         // Positions need layout, which can come a frame later when the panel has only just been shown.
-        const settle = () => { layout(); goTo(currentChange); };
+        const settle = () => { layout(); goTo(currentChange, !keepScroll); };
         container.rkManuscriptObserver?.disconnect();
         if (typeof ResizeObserver === 'function') {
             container.rkManuscriptObserver = new ResizeObserver(layout);
@@ -487,7 +489,7 @@
 
     // The suggested value as the dialog shows it: marked against the current value, with the change rail when it's big.
     // A field that's empty now shows the new text plainly, with no note: every word would be marked.
-    runtime.renderMarkedSuggestion = (container, comparison) => {
+    runtime.renderMarkedSuggestion = (container, comparison, options = {}) => {
         const isEmpty = (value) => (comparison.type === 'html' ? toBlocks(value, 'html').length === 0 : String(value ?? '').trim() === '');
         if (isEmpty(comparison.current)) {
             container.rkManuscriptObserver?.disconnect();
@@ -495,7 +497,92 @@
             plainView(container, comparison, '', '');
             return;
         }
-        runtime.renderManuscript(container, comparison, { compact: !runtime.isManuscriptComparison(comparison) });
+        runtime.renderManuscript(container, comparison, { ...options, compact: !runtime.isManuscriptComparison(comparison) });
+    };
+
+    // Marked text you can edit where it is. Removed words, labels and notes can't be edited and never reach the value.
+    const NOT_VALUE = 'del, .rk-manuscript__tag, .rk-manuscript__note, .rk-manuscript__empty';
+    runtime.makeMarkedEditable = (reader) => {
+        if (!(reader instanceof HTMLElement)) return;
+        reader.contentEditable = 'true';
+        reader.spellcheck = true;
+        reader.querySelectorAll(NOT_VALUE).forEach((node) => { node.contentEditable = 'false'; });
+    };
+
+    // The value an edited marked view holds: what's left once removed words, labels and the marks themselves go.
+    runtime.readMarkedValue = (reader, type) => {
+        if (!(reader instanceof HTMLElement)) return '';
+        const copy = reader.cloneNode(true);
+        copy.querySelectorAll(NOT_VALUE).forEach((node) => node.remove());
+        // A removed block isn't in the value, unless someone typed into it.
+        copy.querySelectorAll('[data-rk-removed-block]').forEach((block) => { if (block.textContent.trim() === '') block.dataset.rkDrop = ''; });
+        if (type === 'html') {
+            copy.querySelectorAll('[data-rk-drop]').forEach((node) => node.remove());
+            copy.querySelectorAll('[data-rk-change-id], ins').forEach((node) => node.replaceWith(...node.childNodes));
+            copy.querySelectorAll('[class]').forEach((node) => {
+                const kept = node.className.split(/\s+/).filter((name) => name && !name.startsWith('rk-'));
+                if (kept.length) node.className = kept.join(' ');
+                else node.removeAttribute('class');
+            });
+            copy.querySelectorAll('[contenteditable], [data-rk-removed-block]').forEach((node) => { node.removeAttribute('contenteditable'); node.removeAttribute('data-rk-removed-block'); });
+            return runtime.sanitizeHtmlString(copy.innerHTML);
+        }
+        // Plain text: each drawn line is a line of the value; Enter adds lines (a div or a br, depending on the browser).
+        const textOf = (node) => {
+            let out = '';
+            node.childNodes.forEach((child, index) => {
+                if (child.nodeType === Node.TEXT_NODE) { out += child.nodeValue; return; }
+                if (child.nodeType !== Node.ELEMENT_NODE) return;
+                if (child.tagName === 'BR') { out += '\n'; return; }
+                const block = ['DIV', 'P'].includes(child.tagName);
+                if (block && index > 0 && !out.endsWith('\n')) out += '\n';
+                out += textOf(child);
+            });
+            return out;
+        };
+        const lines = [];
+        copy.childNodes.forEach((child) => {
+            if (child.nodeType === Node.ELEMENT_NODE && child.hasAttribute('data-rk-drop')) return;
+            if (child.nodeType === Node.TEXT_NODE) { lines.push(child.nodeValue); return; }
+            if (child.nodeType !== Node.ELEMENT_NODE) return;
+            lines.push(child.tagName === 'BR' ? '' : textOf(child));
+        });
+        return lines.join('\n').replace(/\n$/, '');
+    };
+
+    // Puts the caret back at a point from markedTextOffset() after the marks are redrawn: after `count` visible
+    // characters, and past the spaces that follow them when `space` says the caret was after a space.
+    runtime.placeMarkedCaret = (reader, point) => {
+        if (!(reader instanceof HTMLElement) || !point) return;
+        const walker = document.createTreeWalker(reader, NodeFilter.SHOW_TEXT, {
+            acceptNode: (text) => (text.parentElement?.closest(NOT_VALUE) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+        });
+        const nodes = [];
+        while (walker.nextNode()) nodes.push(walker.currentNode);
+        let target = null;
+        let remaining = point.count;
+        for (let n = 0; n < nodes.length && !target; n++) {
+            const value = nodes[n].nodeValue;
+            for (let i = 0; i <= value.length; i++) {
+                if (remaining === 0) {
+                    let at = i;
+                    if (point.space) while (at < value.length && /\s/.test(value[at])) at++;
+                    // At the end of a node, a caret after a space belongs at the start of the next one.
+                    if (at === value.length && point.space && n + 1 < nodes.length) break;
+                    target = [nodes[n], at];
+                    break;
+                }
+                if (i < value.length && !/\s/.test(value[i])) remaining--;
+            }
+        }
+        if (!target && nodes.length) target = [nodes[nodes.length - 1], nodes[nodes.length - 1].nodeValue.length];
+        if (!target) { reader.focus({ preventScroll: true }); return; }
+        const range = document.createRange();
+        range.setStart(target[0], target[1]);
+        range.collapse(true);
+        const selection = window.getSelection();
+        selection?.removeAllRanges();
+        selection?.addRange(range);
     };
 
     // How many visible characters of the suggestion come before a point in a marked view, and whether a space comes

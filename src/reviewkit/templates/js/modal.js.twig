@@ -464,6 +464,8 @@
             modalState.modal.querySelectorAll('[data-rk-heading-label]').forEach((label) => { label.hidden = !columns; });
             if (modalState.edit instanceof HTMLElement) modalState.edit.hidden = !editButton;
             renderCurrentSide(current, comparisons && sideBySide && !collapsedEditor);
+            window.clearTimeout(redrawTimer);
+            redrawTimer = null;
             if (markable) drawMarks(current);
             setEditing(Boolean(collapsedEditor && current.validationErrors?.length));
         };
@@ -479,14 +481,52 @@
         };
 
         // Marks always compare the current value with what the editor holds now, so they include edits.
-        const drawMarks = (current) => {
+        const markedType = (current) => (String(current.reviewEditor?.displayMode || '').toLowerCase() === 'richtext' ? 'html' : current.comparison.type);
+        const markedReader = () => modalState.marked?.querySelector('[data-rk-reader]') || null;
+        const drawMarks = (current, options = {}) => {
             if (!(modalState.marked instanceof HTMLElement) || !(modalState.editor instanceof HTMLElement)) return;
-            const richText = String(current.reviewEditor?.displayMode || '').toLowerCase() === 'richtext';
             runtime.renderMarkedSuggestion(modalState.marked, {
                 ...current.comparison,
-                type: richText ? 'html' : current.comparison.type,
+                type: markedType(current),
                 suggested: runtime.readReviewEditorValue({ suggestion: current, container: modalState.editor }),
-            });
+            }, options);
+            // The marked text is where you edit: click or select anywhere in it and type. Marks stay while you do.
+            if (editInPlace && typeof runtime.makeMarkedEditable === 'function') runtime.makeMarkedEditable(markedReader());
+        };
+
+        // The hidden editor stays the saved value: every keystroke in the marked text is copied into it.
+        const syncEditorFromMarks = (current) => {
+            const reader = markedReader();
+            if (!(reader instanceof HTMLElement) || !(modalState.editor instanceof HTMLElement)) return;
+            const value = runtime.readMarkedValue(reader, markedType(current));
+            const rich = modalState.editor.querySelector('[data-rk-input="richtext"]');
+            if (rich instanceof HTMLElement) { rich.replaceChildren(runtime.sanitizeHtml(value)); return; }
+            const field = modalState.editor.querySelector('textarea, input:not([type="hidden"])');
+            if (field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement) field.value = value;
+        };
+
+        // After a pause in typing, the marks are redrawn against the edit, keeping the caret and scroll where they are.
+        let redrawTimer = null;
+        let composing = false;
+        const redrawMarks = () => {
+            window.clearTimeout(redrawTimer);
+            redrawTimer = null;
+            const current = suggestions[currentIndex];
+            const reader = markedReader();
+            if (!current || !markable || !(reader instanceof HTMLElement) || composing) return;
+            const selection = window.getSelection();
+            const focused = reader.contains(document.activeElement) || document.activeElement === reader;
+            const point = focused && selection?.rangeCount && reader.contains(selection.focusNode)
+                ? runtime.markedTextOffset(reader, selection.focusNode, selection.focusOffset) : null;
+            const scroll = reader.scrollTop;
+            drawMarks(current, { keepScroll: true });
+            const next = markedReader();
+            if (!(next instanceof HTMLElement)) return;
+            next.scrollTop = scroll;
+            if (focused) {
+                next.focus({ preventScroll: true });
+                runtime.placeMarkedCaret(next, point);
+            }
         };
 
         const setEditing = (on) => {
@@ -494,8 +534,8 @@
             if (!editing && modalState.editor instanceof HTMLElement) modalState.editor.style.marginTop = '';
             if (modalState.marked instanceof HTMLElement) {
                 modalState.marked.hidden = !markable || editing;
-                // Keyboard users reach the marked text with Tab and open it with Enter.
-                if (markable) modalState.marked.tabIndex = 0;
+                // Keyboard users reach the marked text with Tab and type in it (it's the editor itself).
+                if (markable && !markedReader()?.isContentEditable) modalState.marked.tabIndex = 0;
                 else modalState.marked.removeAttribute('tabindex');
             }
             if (modalState.editor instanceof HTMLElement) modalState.editor.hidden = editorBlocked || (editInPlace && !editing);
@@ -700,7 +740,21 @@
             setEditing(false);
         };
 
+        modalState.marked?.addEventListener('input', () => {
+            const current = suggestions[currentIndex];
+            if (!current || !markable) return;
+            syncEditorFromMarks(current);
+            window.clearTimeout(redrawTimer);
+            redrawTimer = window.setTimeout(redrawMarks, 700);
+        });
+        modalState.marked?.addEventListener('compositionstart', () => { composing = true; });
+        modalState.marked?.addEventListener('compositionend', () => { composing = false; });
+        modalState.marked?.addEventListener('focusout', (event) => {
+            if (redrawTimer !== null && !(event.relatedTarget instanceof Node && modalState.marked.contains(event.relatedTarget))) redrawMarks();
+        });
         modalState.marked?.addEventListener('click', (event) => {
+            // The marked text edits itself now: the browser puts the caret (or selection) where you click.
+            if (markedReader()?.isContentEditable) return;
             // Rail marks, arrows and links keep their own meaning; selecting text to copy isn't editing.
             if (!(event.target instanceof Element) || event.target.closest('button, a')) return;
             if (window.getSelection && !window.getSelection().isCollapsed) return;
@@ -711,6 +765,7 @@
             startEditing(node && modalState.marked.contains(node) ? { node, offset, y: event.clientY } : null);
         });
         modalState.marked?.addEventListener('keydown', (event) => {
+            if (markedReader()?.isContentEditable) return;
             if (event.target !== modalState.marked || (event.key !== 'Enter' && event.key !== ' ')) return;
             event.preventDefault();
             startEditing();
