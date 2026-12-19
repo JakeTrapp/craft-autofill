@@ -491,7 +491,20 @@
                 suggested: runtime.readReviewEditorValue({ suggestion: current, container: modalState.editor }),
             }, options);
             // The marked text is where you edit: click or select anywhere in it and type. Marks stay while you do.
-            if (editInPlace && typeof runtime.makeMarkedEditable === 'function') runtime.makeMarkedEditable(markedReader());
+            // Only when the marks read back as exactly the value (rich text with structure the marks can't draw,
+            // nested lists or block classes, say, would lose it), else a click opens the editor as before.
+            if (editInPlace && typeof runtime.makeMarkedEditable === 'function' && marksRoundTrip(current)) runtime.makeMarkedEditable(markedReader());
+        };
+
+        const normalizedValue = (value, type) => (type === 'html'
+            ? runtime.sanitizeHtmlString(String(value ?? '')).replace(/>\s+</g, '><').replace(/\s+/g, ' ').trim()
+            : String(value ?? '').replace(/\r\n/g, '\n'));
+        const marksRoundTrip = (current) => {
+            const reader = markedReader();
+            if (!(reader instanceof HTMLElement) || typeof runtime.readMarkedValue !== 'function') return false;
+            const type = markedType(current);
+            const value = runtime.readReviewEditorValue({ suggestion: current, container: modalState.editor });
+            return normalizedValue(runtime.readMarkedValue(reader, type), type) === normalizedValue(value, type);
         };
 
         // The hidden editor stays the saved value: every keystroke in the marked text is copied into it.
@@ -516,6 +529,11 @@
             if (!current || !markable || !(reader instanceof HTMLElement) || composing) return;
             const selection = window.getSelection();
             const focused = reader.contains(document.activeElement) || document.activeElement === reader;
+            // Redrawing would turn a selection into a caret: wait until it's used or let go.
+            if (focused && selection && !selection.isCollapsed && reader.contains(selection.anchorNode)) {
+                redrawTimer = window.setTimeout(redrawMarks, 700);
+                return;
+            }
             const point = focused && selection?.rangeCount && reader.contains(selection.focusNode)
                 ? runtime.markedTextOffset(reader, selection.focusNode, selection.focusOffset) : null;
             const scroll = reader.scrollTop;

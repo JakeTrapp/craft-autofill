@@ -533,7 +533,8 @@
             node.childNodes.forEach((child, index) => {
                 if (child.nodeType === Node.TEXT_NODE) { out += child.nodeValue; return; }
                 if (child.nodeType !== Node.ELEMENT_NODE) return;
-                if (child.tagName === 'BR') { out += '\n'; return; }
+                // A br that ends its block is the browser's placeholder for an empty line, not a line of its own.
+                if (child.tagName === 'BR') { if (child.nextSibling || node === copy) out += '\n'; return; }
                 const block = ['DIV', 'P'].includes(child.tagName);
                 if (block && index > 0 && !out.endsWith('\n')) out += '\n';
                 out += textOf(child);
@@ -547,7 +548,7 @@
             if (child.nodeType !== Node.ELEMENT_NODE) return;
             lines.push(child.tagName === 'BR' ? '' : textOf(child));
         });
-        return lines.join('\n').replace(/\n$/, '');
+        return lines.join('\n');
     };
 
     // Puts the caret back at a point from markedTextOffset() after the marks are redrawn: after `count` visible
@@ -568,7 +569,7 @@
                     let at = i;
                     if (point.space) while (at < value.length && /\s/.test(value[at])) at++;
                     // At the end of a node, a caret after a space belongs at the start of the next one.
-                    if (at === value.length && point.space && n + 1 < nodes.length) break;
+                    if (at === value.length && (point.space || point.atBlockStart) && n + 1 < nodes.length) break;
                     target = [nodes[n], at];
                     break;
                 }
@@ -597,6 +598,15 @@
         });
         let count = 0;
         let space = false;
+        // Whether the point is at the very start of its paragraph or line: the same count also ends the one before.
+        const block = (node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement)?.closest('p, h1, h2, h3, h4, h5, h6, li, blockquote, pre, div');
+        let atBlockStart = false;
+        if (block && root.contains(block) && block !== root) {
+            const before = document.createRange();
+            before.setStart(block, 0);
+            before.setEnd(node, offset);
+            atBlockStart = before.toString().replace(/\s+/g, '') === '';
+        }
         while (walker.nextNode()) {
             const text = walker.currentNode;
             if (!range.intersectsNode(text)) break;
@@ -604,7 +614,7 @@
             count += value.replace(/\s+/g, '').length;
             if (value) space = /\s$/.test(value);
         }
-        return { count, space };
+        return { count, space, atBlockStart };
     };
 
     runtime.diffManuscript = diffManuscript;
