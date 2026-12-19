@@ -54,7 +54,19 @@ final class FixtureOpenAiProvider implements AiProviderInterface
             foreach ($rows as $row) {
                 $name = is_array($row) ? trim((string)($row['targetFieldName'] ?? '')) : '';
                 if (array_key_exists($name, $scenarios['suggestions'])) {
-                    $suggestions[] = ['fieldName' => $name, 'value' => $scenarios['suggestions'][$name]];
+                    $value = $scenarios['suggestions'][$name];
+                    // Asset ids aren't known ahead of time: map selectedAssetTitles to the row's candidate ids.
+                    if (is_array($value) && isset($value['selectedAssetTitles'])) {
+                        $candidates = is_array($row['fieldContract']['candidates'] ?? null) ? $row['fieldContract']['candidates'] : [];
+                        $ids = [];
+                        foreach ($candidates as $candidate) {
+                            if (in_array(strtolower((string)($candidate['title'] ?? '')), array_map('strtolower', $value['selectedAssetTitles']), true)) {
+                                $ids[] = (int)$candidate['assetId'];
+                            }
+                        }
+                        $value = ['selectedAssetIds' => $ids];
+                    }
+                    $suggestions[] = ['fieldName' => $name, 'value' => $value];
                 }
             }
             return ['output_text' => json_encode(['suggestions' => $suggestions], JSON_THROW_ON_ERROR), 'id' => 'fixture-review-scenarios'];

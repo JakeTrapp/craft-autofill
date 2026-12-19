@@ -1,5 +1,5 @@
 {
-  "_comment": "Suggestions the testbench fixture provider returns for the seeded Review scenarios entry (no AI). Keys are field names.",
+  "_comment": "Suggestions the testbench fixture provider returns for the seeded Review scenarios and Every field type entries (no AI). Keys are field names. selectedAssetTitles maps to asset ids at run time.",
   "suggestions": {
     "Scenario headline": "Ridge Trail Loop via the North Saddle",
     "Scenario subtitle": "A half-day hike above the lake.",
@@ -12,6 +12,95 @@
         "Family"
       ]
     },
-    "Scenario difficulty": "moderate"
+    "Scenario difficulty": "moderate",
+    "Title": "Every field type: Ridge Trail",
+    "Slug": "ridge-trail-every-field",
+    "Post Date": "2026-12-01T09:00:00-06:00",
+    "Expiration Date": "2027-10-31T23:00:00-05:00",
+    "Enabled": false,
+    "Trail story (CKEditor)": "<h2>About the trail</h2><p>Stage 1 climbs through birch and pine to a rocky shelf, where the view opens over the lake and the old fire tower comes into sight.</p><p>Stage 2 climbs steeply through birch and pine to a rocky shelf, where the view opens over the lake and the old fire tower comes into sight.</p><p>Stage 3 climbs through birch and pine to a rocky shelf, where the view opens over the lake and the old fire tower comes into sight.</p><p>Stage 4 climbs through birch and pine to a rocky shelf, where the view opens over the lake and the old <strong>fire tower</strong> comes into sight.</p><p><em>Watch for loose rock after the shelf.</em></p><p>Stage 5 climbs through birch and pine to a rocky shelf, where the view opens over the lake and the old fire tower comes into sight.</p><p>Stage 6 climbs through birch and pine to a rocky shelf, where the view opens over the lake and the old fire tower comes into sight.</p><p>Stage 8 climbs through birch and pine to a rocky shelf, where the view opens over the lake and the old fire tower comes into sight.</p>",
+    "Trail summary (CKEditor, empty)": "<p>A 4-mile loop with a <strong>steady climb</strong> to a lake view.</p>",
+    "Trail notes (plain text)": "Muddy after rain. Bring poles in spring.",
+    "Distance in miles (number)": 4.1,
+    "Opens on (date)": "2027-04-15",
+    "Guided walk starts (time)": "07:30",
+    "Amenities (checkboxes)": [
+      "parking",
+      "water",
+      "dogs"
+    ],
+    "Surface (radio buttons)": "dirt",
+    "Best seasons (multi-select)": [
+      "summer",
+      "fall"
+    ],
+    "Card layout (button group)": "grid",
+    "Map color (color)": "#2f6fb5",
+    "Country (country)": "CA",
+    "Ranger email (email)": "north-ranger@example.test",
+    "Parking fee (money)": 5,
+    "Shade percent (range)": 65,
+    "Map icon (icon)": "mountain",
+    "Trail map link (link)": {
+      "type": "url",
+      "value": "https://example.test/maps/ridge-trail"
+    },
+    "Trail data (JSON)": {
+      "difficulty": "moderate",
+      "loop": true,
+      "elevationGainFt": 820
+    },
+    "Trail stops (table)": {
+      "rows": [
+        {
+          "stop": "Trailhead",
+          "mile": 0
+        },
+        {
+          "stop": "Old mill",
+          "mile": 1.2
+        },
+        {
+          "stop": "Fire tower",
+          "mile": 2.4
+        }
+      ]
+    },
+    "Trailhead address (addresses)": {
+      "addresses": [
+        {
+          "label": "North lot",
+          "country": "US",
+          "addressLine1": "1200 Ridge Road",
+          "city": "Duluth",
+          "state": "MN",
+          "zipCode": "55803"
+        }
+      ]
+    },
+    "Related trails (entries)": {
+      "selectedTitles": [
+        "Ridge Trail",
+        "Lakeshore Loop",
+        "North Saddle Spur"
+      ]
+    },
+    "Regions (categories)": {
+      "selectedTitles": [
+        "North Woods",
+        "Lake District"
+      ]
+    },
+    "Photos (assets)": {
+      "selectedAssetTitles": [
+        "Lake",
+        "Bridge"
+      ]
+    },
+    "SEO (SEOmatic)": {
+      "seoTitle": "Ridge Trail: a 4-mile lake loop",
+      "seoDescription": "A moderate 4-mile loop through birch and pine to a lake view and the old fire tower.",
+      "seoKeywords": "ridge trail, hiking, lake loop"
+    }
   }
 }

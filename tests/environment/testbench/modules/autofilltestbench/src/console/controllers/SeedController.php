@@ -350,6 +350,7 @@ final class SeedController extends Controller
         ]);
         if (!$workflowService->saveWorkflow($protected)) throw new RuntimeException('Could not save the protected workflow fixture.');
         $reviewScenarios = $this->seedReviewScenarios((int)$user->id);
+        $fieldTypeScenarios = $this->seedFieldTypeScenarios((int)$user->id);
 
         $this->stdout(json_encode([
             'username' => $username,
@@ -383,6 +384,7 @@ final class SeedController extends Controller
             'assetCaptionFieldHandle' => (string)$assetCaption->handle,
             'assetEditorPath' => (string)$asset->getCpEditUrl(),
             'reviewScenarios' => $reviewScenarios,
+            'fieldTypeScenarios' => $fieldTypeScenarios,
         ], JSON_THROW_ON_ERROR) . "\n");
         return ExitCode::OK;
     }
@@ -489,6 +491,184 @@ final class SeedController extends Controller
         return [
             'editorPath' => sprintf('/admin/entries/%s/%d-%d', (string)$section->handle, (int)$entry->id, $siteId),
             'workflowHandle' => (string)$workflow->handle,
+        ];
+    }
+
+    /**
+     * An "Every field type" entry for looking at the review dialog by hand: one field of every type Autofill fills,
+     * plus the native Title, Slug, Post Date, Expiration Date and Enabled. Suggestions come from review-scenarios.json.
+     * CKEditor and SEOmatic fields are added only when those plugins are installed (the preview installs both).
+     *
+     * @return array{editorPath: string, workflowHandle: string}
+     */
+    private function seedFieldTypeScenarios(int $ownerId): array
+    {
+        $suffix = substr(str_replace('-', '', StringHelper::UUID()), 0, 8);
+        $siteId = (int)Craft::$app->getSites()->getPrimarySite()->id;
+        $plugins = Craft::$app->getPlugins();
+
+        // Related things to pick from: trails (entries), regions (categories) and photos (assets).
+        $trailType = new EntryType(['name' => 'Trail', 'handle' => 'scenarioTrail' . $suffix]);
+        $trailType->setFieldLayout(new FieldLayout(['type' => Entry::class]));
+        $this->saveEntryType($trailType);
+        $trailSection = new Section(['name' => 'Scenario trails', 'handle' => 'scenarioTrails' . $suffix, 'type' => Section::TYPE_CHANNEL, 'enableVersioning' => false]);
+        $trailSection->setEntryTypes([$trailType]);
+        $trailSection->setSiteSettings([new Section_SiteSettings(['siteId' => $siteId, 'enabledByDefault' => true, 'hasUrls' => false])]);
+        if (!Craft::$app->getEntries()->saveSection($trailSection)) {
+            throw new RuntimeException('Could not save the scenario trails section.');
+        }
+        $trails = [];
+        foreach (['Ridge Trail', 'Lakeshore Loop', 'Old Mill Path', 'North Saddle Spur'] as $title) {
+            $trail = new Entry(['sectionId' => $trailSection->id, 'typeId' => $trailType->id, 'siteId' => $siteId, 'title' => $title, 'enabled' => true]);
+            if (!Craft::$app->getElements()->saveElement($trail)) {
+                throw new RuntimeException("Could not save the scenario trail $title.");
+            }
+            $trails[$title] = (int)$trail->id;
+        }
+        $regionGroup = new CategoryGroup(['name' => 'Scenario regions', 'handle' => 'scenarioRegions' . $suffix]);
+        $regionGroup->setFieldLayout(new FieldLayout(['type' => Category::class]));
+        $regionGroup->setSiteSettings([new CategoryGroup_SiteSettings(['siteId' => $siteId, 'hasUrls' => false])]);
+        if (!Craft::$app->getCategories()->saveGroup($regionGroup)) {
+            throw new RuntimeException('Could not save the scenario region group.');
+        }
+        $regions = [];
+        foreach (['North Woods', 'Lake District', 'River Valley'] as $title) {
+            $region = new Category(['groupId' => $regionGroup->id, 'siteId' => $siteId, 'title' => $title]);
+            if (!Craft::$app->getElements()->saveElement($region)) {
+                throw new RuntimeException("Could not save the scenario region $title.");
+            }
+            $regions[$title] = (int)$region->id;
+        }
+        $photos = [];
+        foreach (['trailhead' => [60, 120, 70], 'lake' => [50, 110, 180], 'bridge' => [150, 110, 70]] as $name => [$r, $g, $b]) {
+            $image = imagecreatetruecolor(240, 160);
+            imagefill($image, 0, 0, imagecolorallocate($image, $r, $g, $b));
+            ob_start();
+            imagepng($image);
+            $photos["$name.png"] = (string)ob_get_clean();
+            imagedestroy($image);
+        }
+        $photoFixture = AssetTestProject::createVolumeWithAssets($photos, public: true);
+        $photoIds = array_map(static fn(Asset $asset): int => (int)$asset->id, $photoFixture['assets']);
+
+        $options = static fn(array $labels): array => array_map(
+            static fn(string $value, string $label): array => ['label' => $label, 'value' => $value, 'default' => false],
+            array_keys($labels),
+            array_values($labels),
+        );
+        $definitions = [
+            'story' => ['craft\\ckeditor\\Field', 'Trail story (CKEditor)', []],
+            'summary' => ['craft\\ckeditor\\Field', 'Trail summary (CKEditor, empty)', []],
+            'notes' => [PlainText::class, 'Trail notes (plain text)', []],
+            'distance' => [Number::class, 'Distance in miles (number)', ['decimals' => 1]],
+            'opens' => [Date::class, 'Opens on (date)', ['showTime' => false]],
+            'start' => [Time::class, 'Guided walk starts (time)', []],
+            'amenities' => [Checkboxes::class, 'Amenities (checkboxes)', ['options' => $options(['parking' => 'Parking', 'restrooms' => 'Restrooms', 'water' => 'Drinking water', 'dogs' => 'Dogs allowed'])]],
+            'surface' => [RadioButtons::class, 'Surface (radio buttons)', ['options' => $options(['paved' => 'Paved', 'gravel' => 'Gravel', 'dirt' => 'Dirt'])]],
+            'seasons' => [MultiSelect::class, 'Best seasons (multi-select)', ['options' => $options(['spring' => 'Spring', 'summer' => 'Summer', 'fall' => 'Fall', 'winter' => 'Winter'])]],
+            'layout' => ['craft\\fields\\ButtonGroup', 'Card layout (button group)', ['options' => $options(['list' => 'List', 'grid' => 'Grid', 'map' => 'Map'])]],
+            'color' => [Color::class, 'Map color (color)', ['allowCustomColors' => true]],
+            'country' => [Country::class, 'Country (country)', []],
+            'email' => [Email::class, 'Ranger email (email)', []],
+            'fee' => [Money::class, 'Parking fee (money)', ['currency' => 'USD']],
+            'shade' => ['craft\\fields\\Range', 'Shade percent (range)', ['min' => 0, 'max' => 100, 'step' => 5]],
+            'icon' => ['craft\\fields\\Icon', 'Map icon (icon)', []],
+            'link' => ['craft\\fields\\Link', 'Trail map link (link)', ['types' => ['url']]],
+            'json' => [Json::class, 'Trail data (JSON)', []],
+            'table' => [Table::class, 'Trail stops (table)', ['columns' => [
+                'col1' => ['heading' => 'Stop', 'handle' => 'stop', 'type' => 'singleline'],
+                'col2' => ['heading' => 'Mile', 'handle' => 'mile', 'type' => 'number'],
+            ]]],
+            'addresses' => [Addresses::class, 'Trailhead address (addresses)', []],
+            'related' => [Entries::class, 'Related trails (entries)', ['sources' => ['section:' . $trailSection->uid]]],
+            'regions' => ['craft\\fields\\Categories', 'Regions (categories)', ['source' => 'group:' . $regionGroup->uid]],
+            'photos' => ['craft\\fields\\Assets', 'Photos (assets)', ['sources' => ['volume:' . $photoFixture['volume']->uid]]],
+            'seo' => ['nystudio107\\seomatic\\fields\\SeoSettings', 'SEO (SEOmatic)', []],
+        ];
+        $needsPlugin = ['craft\\ckeditor\\Field' => 'ckeditor', 'nystudio107\\seomatic\\fields\\SeoSettings' => 'seomatic'];
+        $fields = [];
+        foreach ($definitions as $key => [$class, $name, $settings]) {
+            if (!class_exists($class) || (isset($needsPlugin[$class]) && !$plugins->isPluginEnabled($needsPlugin[$class]))) {
+                continue;
+            }
+            $fields[$key] = new $class(['name' => $name, 'handle' => 'ft' . ucfirst($key) . $suffix, ...$settings]);
+            if (!Craft::$app->getFields()->saveField($fields[$key])) {
+                throw new RuntimeException("Could not save field-type scenario $name: " . implode(' ', $fields[$key]->getErrorSummary(true)));
+            }
+        }
+        $layout = new FieldLayout(['type' => Entry::class]);
+        $tab = new FieldLayoutTab(['name' => 'Content']);
+        $layout->setTabs([$tab]);
+        $tab->setElements([new EntryTitleField(), ...array_map(static fn(FieldInterface $field): CustomField => new CustomField($field), array_values($fields))]);
+        $entryType = new EntryType(['name' => 'Every field type', 'handle' => 'everyFieldType' . $suffix]);
+        $entryType->setFieldLayout($layout);
+        $this->saveEntryType($entryType);
+        $section = new Section(['name' => 'Every field type', 'handle' => 'everyFieldType' . $suffix, 'type' => Section::TYPE_CHANNEL, 'enableVersioning' => false]);
+        $section->setEntryTypes([$entryType]);
+        $section->setSiteSettings([new Section_SiteSettings(['siteId' => $siteId, 'enabledByDefault' => true, 'hasUrls' => true, 'uriFormat' => 'trails/{slug}'])]);
+        if (!Craft::$app->getEntries()->saveSection($section)) {
+            throw new RuntimeException('Could not save the every-field-type section: ' . implode(' ', $section->getErrorSummary(true)));
+        }
+
+        $paragraph = static fn(int $n): string => "<p>Stage $n climbs through birch and pine to a rocky shelf, where the view opens over the lake and the old fire tower comes into sight.</p>";
+        $values = [
+            'story' => '<h2>About the trail</h2>' . implode('', array_map($paragraph, range(1, 8))),
+            'summary' => '',
+            'notes' => 'Muddy after rain.',
+            'distance' => 3.2,
+            'opens' => new \DateTime('2027-05-01'),
+            'start' => '09:00',
+            'amenities' => ['parking', 'restrooms'],
+            'surface' => 'gravel',
+            'seasons' => ['spring', 'summer'],
+            'layout' => 'list',
+            'color' => '#3a7d44',
+            'country' => 'US',
+            'email' => 'ranger@example.test',
+            'shade' => 40,
+            'icon' => 'tree',
+            'link' => ['type' => 'url', 'value' => 'https://example.test/maps/ridge-old'],
+            'json' => ['difficulty' => 'easy', 'loop' => true],
+            'table' => [['col1' => 'Trailhead', 'col2' => 0], ['col1' => 'Old mill', 'col2' => 1.2]],
+            'related' => [$trails['Ridge Trail'], $trails['Old Mill Path']],
+            'regions' => [$regions['North Woods']],
+            'photos' => [$photoIds[0]],
+        ];
+        $entry = new Entry(['sectionId' => $section->id, 'typeId' => $entryType->id, 'siteId' => $siteId, 'title' => 'Every field type', 'slug' => 'every-field-type', 'enabled' => true, 'postDate' => new \DateTime('2026-12-18 13:00')]);
+        foreach ($values as $key => $value) {
+            if (isset($fields[$key])) {
+                $entry->setFieldValue($fields[$key]->handle, $value);
+            }
+        }
+        if (!Craft::$app->getElements()->saveElement($entry)) {
+            throw new RuntimeException('Could not save the every-field-type entry: ' . implode(' ', $entry->getErrorSummary(true)));
+        }
+
+        $savedType = Craft::$app->getEntries()->getEntryTypeById((int)$entryType->id);
+        $rows = [];
+        foreach (['title', 'slug', 'postDate', 'expiryDate', 'enabled'] as $native) {
+            $rows[] = ['targetFieldUid' => '__native__:' . $native, 'prompt' => 'AUTOFILL_REVIEW_SCENARIOS', 'requiresApproval' => true, 'overrideCurrentValue' => true];
+        }
+        foreach ($savedType?->getFieldLayout()->getCustomFields() ?? [] as $field) {
+            $rows[] = ['targetFieldUid' => (string)($field->layoutElement->uid ?? $field->uid), 'prompt' => 'AUTOFILL_REVIEW_SCENARIOS', 'requiresApproval' => true, 'overrideCurrentValue' => true];
+        }
+        $workflow = new Workflow([
+            'handle' => 'every-field-type-' . strtolower($suffix),
+            'name' => 'Every field type',
+            'description' => 'Hand-written suggestions for every field type, for checking the review dialog.',
+            'ownerId' => $ownerId,
+            'entryTypeUid' => (string)$entryType->uid,
+            'rows' => $rows,
+        ]);
+        $workflow->showOnSidebar = true;
+        if (!AutofillPlugin::getInstance()->getWorkflowService()->saveWorkflow($workflow)) {
+            throw new RuntimeException('Could not save the every-field-type workflow: ' . implode(' ', $workflow->getFirstErrors()));
+        }
+
+        return [
+            'editorPath' => sprintf('/admin/entries/%s/%d-%d', (string)$section->handle, (int)$entry->id, $siteId),
+            'workflowHandle' => (string)$workflow->handle,
+            'fields' => array_values(array_map(static fn(FieldInterface $field): string => (string)$field->name, $fields)),
         ];
     }
 
