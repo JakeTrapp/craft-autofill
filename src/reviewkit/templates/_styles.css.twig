@@ -583,9 +583,10 @@ body:has(.rk-modal.is-inspecting:not([hidden]))::after {
 
 /* Command strip and footer: small icon tools up top, decisions bottom left, stepper bottom right. */
 .rk-modal {
-    --rk-accept: #16a34a;
-    --rk-accept-hover: #15803d;
-    --rk-reject: #b91c1c;
+    /* Accept matches Craft's own primary buttons (Save, the Autofill field's Review button). */
+    --rk-accept: var(--rk-primary);
+    --rk-accept-hover: var(--rk-primary-hover);
+    --rk-reject: #991b1b;
     --rk-line: #e6ebf1;
     --rk-strip: #f6f8fb;
 }
@@ -651,8 +652,8 @@ body:has(.rk-modal.is-inspecting:not([hidden]))::after {
 .rk-split.has-more [data-rk-accept] { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .rk-modal__buttons .rk-split__more { padding: 0 8px; border-top-left-radius: 0; border-bottom-left-radius: 0; background: var(--rk-accept-hover) !important; border-left: 1px solid rgba(255, 255, 255, .35); }
 .rk-modal__buttons .rk-split__more .rk-glyph { width: 16px; height: 16px; stroke-width: 2.2; }
-.rk-modal__buttons .rk-reject { background: #fff; color: var(--rk-reject); box-shadow: 0 0 0 1px #d5dde7; }
-.rk-modal__buttons .rk-reject:hover:not(:disabled) { background: #fef2f2; }
+.rk-modal__buttons .rk-reject { background: none; color: var(--rk-reject); padding: 0 10px; }
+.rk-modal__buttons .rk-reject:hover:not(:disabled) { background: rgba(153, 27, 27, .08); }
 .rk-menu {
     position: absolute;
     left: 0;
