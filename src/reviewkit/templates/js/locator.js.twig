@@ -60,6 +60,13 @@
         return null;
     };
 
+    // The field's own box, for fields with no input to point at (e.g. an empty Addresses field shows only a button).
+    runtime.findFieldContainerByHandle = (handle, root = document) => {
+        const container = fieldContainerForHandle(escapeHandle(handle), root);
+        if (!(container instanceof HTMLElement)) return null;
+        return container.querySelector(':scope > .input') || container;
+    };
+
     runtime.findFieldInputByHandle = (handle, root = document) => {
         const escaped = escapeHandle(handle);
         const base = `[name="fields[${escaped}]"]`;

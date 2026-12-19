@@ -201,7 +201,8 @@
             return;
         }
 
-        const prepareMatchedInput = (input) => {
+        const prepareMatchedInput = (found) => {
+            const input = found instanceof HTMLElement ? found : runtime.findFieldContainerByHandle?.(matchedHandle, options.root || document);
             if (!(input instanceof HTMLElement)) {
                 return false;
             }
@@ -210,7 +211,8 @@
             return true;
         };
 
-        let input = runtime.findFieldInputByHandle(matchedHandle, options.root || document);
+        let input = runtime.findFieldInputByHandle(matchedHandle, options.root || document)
+            || runtime.findFieldContainerByHandle?.(matchedHandle, options.root || document);
         if (!(input instanceof HTMLElement) || !hasVisibleBox(input)) {
             const sidebarOpened = openDetailsSidebar();
             input = runtime.findFieldInputByHandle(matchedHandle, options.root || document);
