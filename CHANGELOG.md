@@ -1,26 +1,22 @@
 # Release Notes for Autofill
 
-## Unreleased
+## 2.6.0 - 2026-12-20
 
 ### Added
 
-- Added the `relatedCandidateLimit` config setting (default `1000`). It caps how many candidate titles a Tags, Categories or Entries output sends in both Most popular and All mode. Set it to `0` to remove the cap; an output’s own Most popular count, 25 by default, still applies.
-- Workflows can be saved to `config/autofill/workflows/<handle>.yaml` on development and deployed with `php craft up`. Deployed workflows are read-only until their file is removed. Added the `autofill/workflows/sync` command.
-- The workflow editor shows how many titles each relation option sends, and warns when the candidate list could use a large share of a known model’s context window.
+- Workflows can be saved to `config/autofill/workflows/<handle>.yaml` and deployed with `php craft up`. Deployed workflows are read-only until their file is removed. Added the `autofill/workflows/sync` command.
+- Added the `relatedCandidateLimit` config setting (default `1000`), which caps the candidate titles sent for Tags, Categories and Entries outputs. Set it to `0` for no limit.
 
 ### Changed
 
-- A context field the user can’t access, because of a field or tab user condition or an asset they can’t view, is now left out of the run instead of stopping it. The run goes ahead with the remaining context, or with just the prompt and output fields.
-- “Top N” is now called “Most popular”. When fewer titles than requested have been used in the field, the rest of the list is filled with other eligible titles alphabetically, instead of sending only the used ones.
-- Candidate lists for Tags, Categories and Entries fields are read as titles only, with ordering and limits applied by the database, instead of loading every element. On 10,000 eligible tags, a Most popular list now takes about 125 ms and 64 KB instead of 720 ms and 46 MB.
-- Most popular counts above the limit are now rejected with a clear message when a workflow is saved, by the editor and by AI agents, instead of being lowered to 500 silently. When All reaches the limit, the model is told that the list is limited.
-- Candidate lists in prompts are written on one line, which makes large lists about a third smaller.
-- The Suggestion Review dialog now comes from the shared review kit that MCP Review also uses, copied into `src/reviewkit`. It now highlights what each suggestion changes: word changes in text, long text marked in place with next and previous change controls, added and removed relations, and table and JSON changes. A Side by side button shows the current and suggested values next to each other. Plugins and templates that targeted the dialog’s `data-autofill-review-*` attributes or `autofill-review-modal` classes should use `data-rk-*` and `rk-modal` instead.
-- Run results now include each pending suggestion’s current and suggested values, for a future change-highlighting view. The dialog doesn’t show them yet.
+- The Suggestion Review has a new design. It highlights what each suggestion changes, lets you edit a suggestion in place with the field’s own control, and adds a Side by side view. Custom code that targets `data-autofill-review-*` or `autofill-review-modal` should use `data-rk-*` and `rk-modal`.
+- “Top N” is now “Most popular”, and it fills any remaining places with other eligible titles.
+- Tag, category and entry candidate lists load much faster and use far less memory on large sites.
+- A context field the user can’t access is now left out of the run instead of stopping it.
 
 ### Fixed
 
-- Fixed an issue where a workflow run failed with “A required context field is unavailable to you.” when one of its context fields was hidden on the entry by a field layout condition based on the entry’s content, such as a field that only shows once the field before it has content. Context fields now ignore those conditions and send their saved value.
+- Fixed runs failing when a context field was hidden by a content-based field layout condition.
 
 ## 2.5.2 - 2026-12-15
 
