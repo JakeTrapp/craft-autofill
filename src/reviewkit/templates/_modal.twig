@@ -15,8 +15,10 @@
 <pk-dialog class="rk-modal" data-rk-modal{% if modalInstanceAttr != '' %} data-rk-instance-id="{{ modalInstanceAttr }}"{% endif %} size="wide" label="{{ title }}" disable-pointer-dismissal disable-scroll-lock hidden>
     {# A slim command strip: title and progress on the left, view tools and Close as small icons on the right. #}
     <div class="rk-modal__header" slot="header">
-        <h2 class="rk-modal__title">{{ title }}</h2>
+        <h2 class="rk-modal__title" data-rk-title tabindex="-1">{{ title }}</h2>
         <p class="rk-modal__summary" data-rk-summary role="status" hidden></p>
+        {# Read out, never shown: loading, and the position and field after each move. Errors are their own alert. #}
+        <p class="rk-visually-hidden" data-rk-announce role="status"></p>
         <div class="rk-modal__tools">
             <button type="button" class="rk-tool" data-rk-side-by-side aria-pressed="false" data-on-label="{{ 'Exit side by side'|t('autofill') }}" data-off-label="{{ 'Side by side'|t('autofill') }}" aria-label="{{ 'Side by side'|t('autofill') }}" title="{{ 'Side by side'|t('autofill') }}"><svg class="rk-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M12 4.5v15"/></svg></button>
             <button type="button" class="rk-tool" data-rk-inspect data-inspect-label="{{ 'Inspect field'|t('autofill') }}" data-suggestion-label="{{ 'Show suggestion'|t('autofill') }}" aria-expanded="true" aria-controls="rk-body-{{ modalInstanceAttr }}" aria-label="{{ 'Inspect field'|t('autofill') }}" title="{{ 'Inspect field'|t('autofill') }}"><svg class="rk-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5"/><path d="M12 7.6v.2"/></svg></button>
@@ -26,18 +28,18 @@
     </div>
     <div class="rk-modal__loading" data-rk-loading hidden>
         <span class="rk-modal__spinner" aria-hidden="true"></span>
-        <p class="rk-modal__loading-text" data-rk-loading-text>{{ loadingText ?? 'Waiting for response from AI...' }}</p>
+        <p class="rk-modal__loading-text" data-rk-loading-text>{{ loadingText ?? 'Waiting for response from AI...'|t('autofill') }}</p>
     </div>
     <div class="rk-modal__body ltr" id="rk-body-{{ modalInstanceAttr }}">
-        <div class="rk-modal__field" data-rk-field></div>
+        <div class="rk-modal__field" data-rk-field role="heading" aria-level="3" tabindex="-1"></div>
         <p class="rk-modal__meta" data-rk-meta hidden></p>
         <p class="rk-modal__notice" data-rk-notice hidden></p>
         <section class="rk-compare" data-rk-compare hidden aria-label="{{ 'Changes'|t('autofill') }}">
             <div data-rk-compare-body></div>
         </section>
-        <p class="rk-modal__errors" data-rk-errors hidden></p>
+        <p class="rk-modal__errors" data-rk-errors role="alert" hidden></p>
         <details data-rk-raw hidden>
-            <summary>Original returned value</summary>
+            <summary>{{ 'Original returned value'|t('autofill') }}</summary>
             <pre data-rk-raw-value></pre>
         </details>
         {# The suggested value is where it's edited: its marks show until it's clicked, then the editor takes their place. #}
@@ -51,7 +53,7 @@
                     <span data-rk-heading-label>{{ 'Suggested'|t('autofill') }}</span>
                     <button type="button" class="btn small rk-review__edit" data-rk-edit data-edit-label="{{ 'Edit'|t('autofill') }}" data-done-label="{{ 'Done'|t('autofill') }}" aria-expanded="false" hidden>{{ 'Edit'|t('autofill') }}</button>
                 </div>
-                <div class="rk-review__marked" data-rk-marked title="{{ 'Click to edit'|t('autofill') }}" aria-label="{{ 'Suggested value. Press Enter to edit.'|t('autofill') }}" hidden></div>
+                <div class="rk-review__marked" data-rk-marked title="{{ 'Click to edit'|t('autofill') }}" hidden></div>
                 <div data-rk-editor></div>
             </section>
         </div>
@@ -61,13 +63,13 @@
     <div class="rk-modal__buttons" slot="footer">
         <div class="rk-modal__decide">
             <div class="rk-split">
-                <button type="button" class="btn submit" data-rk-accept>Accept</button>
-                <button type="button" class="btn submit rk-split__more" data-rk-accept-menu aria-haspopup="true" aria-expanded="false" aria-label="{{ 'More accept options'|t('autofill') }}" title="{{ 'More accept options'|t('autofill') }}" hidden><svg class="rk-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 10l5 5 5-5"/></svg></button>
+                <button type="button" class="btn submit" data-rk-accept>{{ 'Accept'|t('autofill') }}</button>
+                <button type="button" class="btn submit rk-split__more" data-rk-accept-menu aria-expanded="false" aria-controls="rk-accept-options-{{ modalInstanceAttr }}" aria-label="{{ 'More accept options'|t('autofill') }}" title="{{ 'More accept options'|t('autofill') }}" hidden><svg class="rk-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 10l5 5 5-5"/></svg></button>
             </div>
-            <div class="rk-menu" data-rk-accept-options hidden>
+            <div class="rk-menu" id="rk-accept-options-{{ modalInstanceAttr }}" data-rk-accept-options hidden>
                 <button type="button" class="rk-menu__item" data-rk-accept-all hidden>{{ 'Accept all'|t('autofill') }}</button>
             </div>
-            <button type="button" class="btn rk-reject" data-rk-reject>Reject</button>
+            <button type="button" class="btn rk-reject" data-rk-reject>{{ 'Reject'|t('autofill') }}</button>
         </div>
         <div class="rk-stepper">
             <button type="button" class="rk-tool" data-rk-prev aria-label="{{ 'Previous'|t('autofill') }}" title="{{ 'Previous'|t('autofill') }}"><svg class="rk-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14.5 6.5L9 12l5.5 5.5"/></svg></button>

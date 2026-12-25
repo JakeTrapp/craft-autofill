@@ -24,6 +24,8 @@
         formatting: 'Formatting changed'|t('autofill'),
         rewritten: 'Mostly rewritten: about {percent}% of this field changed, so the new text is shown without marks.'|t('autofill'),
         empty: 'Empty'|t('autofill'),
+        suggested: 'Suggested value'|t('autofill'),
+        edit: '{field}: suggested value'|t('autofill'),
     }|json_encode(constant('JSON_HEX_TAG') b-or constant('JSON_HEX_AMP') b-or constant('JSON_HEX_APOS') b-or constant('JSON_HEX_QUOT'))|raw }};
 
     // Fields at least this long (rendered text, either side) get the manuscript instead of the plain editor.
@@ -345,6 +347,17 @@
         }
     };
 
+    // The box the suggestion is read in. It can scroll, so it takes focus and has a name; makeMarkedEditable() turns
+    // it into a text box.
+    const createReader = () => {
+        const reader = el('div', 'rk-manuscript__reader');
+        reader.dataset.rkReader = '';
+        reader.tabIndex = 0;
+        reader.setAttribute('role', 'group');
+        reader.setAttribute('aria-label', labels.suggested);
+        return reader;
+    };
+
     // The suggestion without marks, under a note (or none): mostly rewritten, newly filled, or too different to align.
     const plainView = (container, comparison, note, flag) => {
         const view = el('div', 'rk-manuscript rk-manuscript--rewritten');
@@ -353,8 +366,7 @@
             const notice = view.appendChild(el('p', 'rk-manuscript__note', note));
             notice.dataset[flag] = '';
         }
-        const reader = el('div', 'rk-manuscript__reader');
-        reader.dataset.rkReader = '';
+        const reader = createReader();
         if (String(comparison.suggested ?? '').trim() === '') reader.appendChild(el('span', 'rk-manuscript__empty', labels.empty));
         else if (comparison.type === 'html') reader.appendChild(runtime.sanitizeHtml(comparison.suggested));
         else reader.appendChild(el('div', 'rk-manuscript__line', comparison.suggested));
@@ -380,8 +392,7 @@
         if (compact) {
             const view = el('div', 'rk-manuscript rk-manuscript--compact');
             view.dataset.rkManuscript = '';
-            const reader = view.appendChild(el('div', 'rk-manuscript__reader'));
-            reader.dataset.rkReader = '';
+            const reader = view.appendChild(createReader());
             drawBlocks(reader, blocks);
             container.appendChild(view);
             return;
@@ -405,14 +416,11 @@
         const next = button(labels.next, '↓', 'data-rk-change-next');
         const position = el('span', 'rk-manuscript__position');
         position.dataset.rkChangePosition = '';
-        position.setAttribute('aria-live', 'polite');
         jump.append(prev, position, next);
         tools.append(legend, jump);
 
         const frame = el('div', 'rk-manuscript__frame');
-        const reader = el('div', 'rk-manuscript__reader');
-        reader.dataset.rkReader = '';
-        reader.tabIndex = 0;
+        const reader = createReader();
         drawBlocks(reader, blocks);
         const rail = el('nav', 'rk-manuscript__rail');
         rail.setAttribute('aria-label', labels.changes);
@@ -434,7 +442,7 @@
 
         // Places each rail mark at its change's height in the text, pushing marks apart so close changes don't
         // cover each other. When they don't all fit, the rail scrolls.
-        const MARK_STEP = 20;
+        const MARK_STEP = 24; // also the minimum target spacing
         const RAIL_PAD = 4;
         const layout = () => {
             const height = reader.scrollHeight || 1;
@@ -449,31 +457,37 @@
             railMarks.forEach((mark, index) => { mark.style.top = `${tops[index]}px`; });
         };
 
+        // Not `disabled`, which would drop keyboard focus on reaching either end.
+        const setEnds = (first, last) => {
+            prev.setAttribute('aria-disabled', String(first));
+            next.setAttribute('aria-disabled', String(last));
+        };
+
         const goTo = (index, scroll = true) => {
             if (!changes.length) {
                 position.textContent = labels.none;
-                prev.disabled = true;
-                next.disabled = true;
+                setEnds(true, true);
                 return;
             }
             currentChange = Math.max(0, Math.min(changes.length - 1, index));
             reader.querySelectorAll('.is-current').forEach((node) => node.classList.remove('is-current'));
             const targets = marksFor(currentChange);
             targets.forEach((node) => node.classList.add('is-current'));
-            railMarks.forEach((mark, i) => mark.toggleAttribute('aria-current', i === currentChange));
+            railMarks.forEach((mark, i) => { if (i === currentChange) mark.setAttribute('aria-current', 'true'); else mark.removeAttribute('aria-current'); });
             const active = railMarks[currentChange];
             if (active && (active.offsetTop < rail.scrollTop || active.offsetTop + active.offsetHeight > rail.scrollTop + rail.clientHeight)) {
                 rail.scrollTop = active.offsetTop - rail.clientHeight / 2;
             }
             if (scroll && targets[0]) reader.scrollTop = Math.max(0, offsetIn(targets[0]) - reader.clientHeight / 3);
             position.textContent = labels.position.replace('{n}', String(currentChange + 1)).replace('{count}', String(changes.length));
-            prev.disabled = currentChange === 0;
-            next.disabled = currentChange === changes.length - 1;
+            setEnds(currentChange === 0, currentChange === changes.length - 1);
         };
 
-        prev.addEventListener('click', () => goTo(currentChange - 1));
-        next.addEventListener('click', () => goTo(currentChange + 1));
-        railMarks.forEach((mark, index) => mark.addEventListener('click', () => goTo(index)));
+        // The position is read out when someone moves, not each time the marks are drawn (after every pause in typing).
+        const move = (index) => { position.setAttribute('aria-live', 'polite'); goTo(index); };
+        prev.addEventListener('click', () => { if (currentChange > 0) move(currentChange - 1); });
+        next.addEventListener('click', () => { if (currentChange < changes.length - 1) move(currentChange + 1); });
+        railMarks.forEach((mark, index) => mark.addEventListener('click', () => move(index)));
         // Redrawn while someone edits (keepScroll): the text stays where it is rather than jumping to a change.
         goTo(0, !keepScroll);
         // Positions need layout, which can come a frame later when the panel has only just been shown.
@@ -502,8 +516,11 @@
 
     // Marked text you can edit where it is. Removed words, labels and notes can't be edited and never reach the value.
     const NOT_VALUE = 'del, .rk-manuscript__tag, .rk-manuscript__note, .rk-manuscript__empty';
-    runtime.makeMarkedEditable = (reader) => {
+    runtime.makeMarkedEditable = (reader, field = '') => {
         if (!(reader instanceof HTMLElement)) return;
+        reader.setAttribute('role', 'textbox');
+        reader.setAttribute('aria-multiline', 'true');
+        if (field) reader.setAttribute('aria-label', labels.edit.replace('{field}', () => field));
         reader.contentEditable = 'true';
         reader.spellcheck = true;
         reader.querySelectorAll(NOT_VALUE).forEach((node) => { node.contentEditable = 'false'; });

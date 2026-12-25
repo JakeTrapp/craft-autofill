@@ -2,47 +2,47 @@
 <div class="rk-editor-addresses" data-rk-input="addresses">
     <div class="rk-editor-addresses__list" data-rk-input="addresses-list"></div>
     <div class="rk-editor-addresses__actions">
-        <button type="button" class="btn small" data-rk-input="addresses-add">Add Address</button>
+        <button type="button" class="btn small" data-rk-input="addresses-add">{{ 'Add Address'|t('autofill') }}</button>
     </div>
 
     <template data-rk-input="address-row-template">
         <div class="rk-editor-address" data-rk-input="address-row">
             <div class="rk-editor-address__header">
-                <strong data-rk-input="address-heading">Address</strong>
-                <button type="button" class="btn small" data-rk-input="address-remove">Remove</button>
+                <strong data-rk-input="address-heading">{{ 'Address'|t('autofill') }}</strong>
+                <button type="button" class="btn small" data-rk-input="address-remove">{{ 'Remove'|t('autofill') }}</button>
             </div>
             <input type="hidden" data-rk-input="address-id" value="">
             <div class="rk-editor-address__grid">
                 <label class="rk-editor-address__field">
-                    <span class="rk-editor-address__label">Label</span>
+                    <span class="rk-editor-address__label">{{ 'Label'|t('autofill') }}</span>
                     <input type="text" class="text fullwidth" data-rk-input="address-label" value="">
                 </label>
                 <label class="rk-editor-address__field">
-                    <span class="rk-editor-address__label">Country</span>
+                    <span class="rk-editor-address__label">{{ 'Country'|t('autofill') }}</span>
                     <input type="text" class="text fullwidth" data-rk-input="address-country" value="">
                 </label>
                 <label class="rk-editor-address__field">
-                    <span class="rk-editor-address__label">Address Line 1</span>
+                    <span class="rk-editor-address__label">{{ 'Address Line 1'|t('autofill') }}</span>
                     <input type="text" class="text fullwidth" data-rk-input="address-addressLine1" value="">
                 </label>
                 <label class="rk-editor-address__field">
-                    <span class="rk-editor-address__label">Address Line 2</span>
+                    <span class="rk-editor-address__label">{{ 'Address Line 2'|t('autofill') }}</span>
                     <input type="text" class="text fullwidth" data-rk-input="address-addressLine2" value="">
                 </label>
                 <label class="rk-editor-address__field">
-                    <span class="rk-editor-address__label">Address Line 3</span>
+                    <span class="rk-editor-address__label">{{ 'Address Line 3'|t('autofill') }}</span>
                     <input type="text" class="text fullwidth" data-rk-input="address-addressLine3" value="">
                 </label>
                 <label class="rk-editor-address__field">
-                    <span class="rk-editor-address__label">State</span>
+                    <span class="rk-editor-address__label">{{ 'State'|t('autofill') }}</span>
                     <input type="text" class="text fullwidth" data-rk-input="address-state" value="">
                 </label>
                 <label class="rk-editor-address__field">
-                    <span class="rk-editor-address__label">City</span>
+                    <span class="rk-editor-address__label">{{ 'City'|t('autofill') }}</span>
                     <input type="text" class="text fullwidth" data-rk-input="address-city" value="">
                 </label>
                 <label class="rk-editor-address__field">
-                    <span class="rk-editor-address__label">Zip Code</span>
+                    <span class="rk-editor-address__label">{{ 'Zip Code'|t('autofill') }}</span>
                     <input type="text" class="text fullwidth" data-rk-input="address-zipCode" value="">
                 </label>
             </div>

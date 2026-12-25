@@ -51,6 +51,7 @@
             editorConfig: config,
             container,
         });
+        nameControls(container, asString(suggestion?.displayFieldName || suggestion?.fieldName));
     };
 
     runtime.readReviewEditorValue = ({ suggestion, container }) => {

@@ -247,7 +247,9 @@
         }
         const caption = el(layout === 'grid' ? 'figcaption' : 'span', 'rk-compare__item-label');
         if (item.status && item.status !== 'live' && item.status !== 'enabled') {
-            caption.appendChild(el('span', `status ${item.status}`));
+            const dot = caption.appendChild(el('span', `status ${item.status}`));
+            dot.setAttribute('role', 'img');
+            dot.setAttribute('aria-label', item.status);
         }
         caption.appendChild(document.createTextNode(item.title || `#${item.id}`));
         if (status === 'added' || status === 'removed') {
@@ -297,7 +299,10 @@
                 const tr = el('tr');
                 (Array.isArray(row) ? row : []).forEach((value, c) => {
                     const td = el('td', '', isEmpty(value) ? '' : String(value));
-                    if (String(other?.[r]?.[c] ?? '') !== String(value ?? '')) td.classList.add('is-changed');
+                    if (String(other?.[r]?.[c] ?? '') !== String(value ?? '')) {
+                        td.classList.add('is-changed');
+                        td.appendChild(el('span', 'rk-visually-hidden', ` (${labels.changed})`));
+                    }
                     tr.appendChild(td);
                 });
                 tbody.appendChild(tr);

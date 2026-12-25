@@ -54,7 +54,7 @@
                 addButton = document.createElement('button');
                 addButton.type = 'button';
                 addButton.className = 'btn small';
-                addButton.textContent = 'Add Address';
+                addButton.textContent = editorLabels.addAddress;
                 addButton.dataset.rkInput = 'addresses-add';
                 host.appendChild(addButton);
             }
@@ -105,7 +105,7 @@
 
                     const heading = card.querySelector('[data-rk-input="address-heading"]');
                     if (heading instanceof HTMLElement) {
-                        heading.textContent = `Address ${idx + 1}`;
+                        heading.textContent = editorLabels.address.replace('{n}', idx + 1);
                     }
 
                     set('id', row._id ?? '');
@@ -120,10 +120,13 @@
 
                     const removeBtn = card.querySelector('[data-rk-input="address-remove"]');
                     if (removeBtn instanceof HTMLButtonElement) {
+                        removeBtn.setAttribute('aria-label', editorLabels.removeAddress.replace('{n}', idx + 1));
                         removeBtn.addEventListener('click', () => {
                             const currentRows = readRowsFromDom();
                             currentRows.splice(idx, 1);
                             rerender(currentRows);
+                            const buttons = list.querySelectorAll('[data-rk-input="address-remove"]');
+                            (buttons[Math.min(idx, buttons.length - 1)] || addButton).focus();
                         });
                     }
                     list.appendChild(card);
@@ -137,6 +140,7 @@
                     const nextRows = readRowsFromDom();
                     nextRows.push({});
                     rerender(nextRows);
+                    list.lastElementChild?.querySelector('input:not([type="hidden"])')?.focus();
                 });
                 addButton.dataset.rkBound = '1';
             }

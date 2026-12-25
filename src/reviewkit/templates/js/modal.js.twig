@@ -14,7 +14,57 @@
     const runtime = window.AutofillReviewKit;
     if (runtime.createReviewModal) return;
 
-    runtime.createReviewModal = ({ applySuggestion, rejectSuggestion, focusMatchedField = runtime.focusMatchedField, instanceId, fieldRoot = document, acceptAll = null, onBoundary = null, onFinish = null, onComplete = null, comparisons = true, launcherSelector = '[data-rk-runtime]', loadingMessage = 'Waiting for response from AI...' }) => {
+    const labels = {{ {
+        loading: 'Waiting for response from AI...'|t('autofill'),
+        accept: 'Accept'|t('autofill'),
+        checkApply: 'Check & apply'|t('autofill'),
+        position: '{n} of {count}'|t('autofill'),
+        move: '{position}: {field}'|t('autofill'),
+        summary: '{applied} applied · {unchanged} already matched'|t('autofill'),
+        unmatched: '(Unmatched field)'|t('autofill'),
+        noValue: '(No value returned)'|t('autofill'),
+        current: 'Current'|t('autofill'),
+        readonly: 'This result is read-only. Skip it or regenerate.'|t('autofill'),
+        correct: 'Correct the value below, then check and apply.'|t('autofill'),
+        autoFailed: 'Automatic application failed: {error}'|t('autofill'),
+        rejectFailed: 'Could not reject this result.'|t('autofill'),
+        applyFailed: 'Suggestion could not be applied to the matched field.'|t('autofill'),
+        allFailed: 'The suggestions could not be applied.'|t('autofill'),
+        saving: 'Saving…'|t('autofill'),
+    }|json_encode(constant('JSON_HEX_TAG') b-or constant('JSON_HEX_AMP') b-or constant('JSON_HEX_APOS') b-or constant('JSON_HEX_QUOT'))|raw }};
+
+    // Closing a review usually reloads the page. The button that opened it is remembered over the reload, so keyboard
+    // focus still returns to it. It's found again by its id, or by its place inside the nearest element with one.
+    const RETURN_KEY = 'review-kit:return-focus';
+    const rememberOpener = (opener) => {
+        const root = opener?.isConnected ? opener.closest('[id]') : null;
+        if (!root) return;
+        const index = root === opener ? -1 : Array.from(root.querySelectorAll(opener.localName)).indexOf(opener);
+        try {
+            sessionStorage.setItem(RETURN_KEY, JSON.stringify({ path: location.pathname, id: root.id, tag: opener.localName, index, at: Date.now() }));
+        } catch (_error) { /* Without storage the page just starts at the top. */ }
+    };
+    const returnToOpener = (tries = 30) => {
+        let saved = null;
+        try {
+            saved = JSON.parse(sessionStorage.getItem(RETURN_KEY));
+            sessionStorage.removeItem(RETURN_KEY);
+        } catch (_error) { return; }
+        if (!saved || saved.path !== location.pathname || Date.now() - saved.at > 30000) return;
+        const attempt = (left) => {
+            // Someone (or the page) already put focus somewhere: leave it there.
+            if (document.activeElement && document.activeElement !== document.body) return;
+            const root = document.getElementById(saved.id);
+            const opener = saved.index < 0 ? root : root?.querySelectorAll(saved.tag)[saved.index];
+            opener?.focus({ preventScroll: true });
+            // The button can still be disabled while the page loads its state.
+            if (document.activeElement !== opener && left > 0) window.setTimeout(attempt, 100, left - 1);
+        };
+        attempt(tries);
+    };
+    returnToOpener();
+
+    runtime.createReviewModal = ({ applySuggestion, rejectSuggestion, focusMatchedField = runtime.focusMatchedField, instanceId, fieldRoot = document, acceptAll = null, onBoundary = null, onFinish = null, onComplete = null, comparisons = true, launcherSelector = '[data-rk-runtime]', loadingMessage = labels.loading }) => {
         let suggestions = [];
         let currentIndex = 0;
         let appliedCount = 0;
@@ -91,6 +141,10 @@
             modalState.marked = modalState.modal.querySelector('[data-rk-marked]');
             modalState.edit = modalState.modal.querySelector('[data-rk-edit]');
             modalState.sideBySide = modalState.modal.querySelector('[data-rk-side-by-side]');
+            modalState.title = modalState.modal.querySelector('[data-rk-title]');
+            modalState.announcer = modalState.modal.querySelector('[data-rk-announce]');
+            modalState.acceptMenu = modalState.modal.querySelector('[data-rk-accept-menu]');
+            modalState.acceptOptions = modalState.modal.querySelector('[data-rk-accept-options]');
             const acceptAllButton = modalState.modal.querySelector('[data-rk-accept-all]');
             if (acceptAllButton) acceptAllButton.hidden = typeof acceptAll !== 'function';
             // Accept all sits under the arrow beside Accept, so the arrow only shows when the host offers it.
@@ -120,8 +174,85 @@
                     wantsOpen = false;
                     finishReview();
                 }
+                // The dialog returns focus to what had it on opening. That's nothing if the button was disabled while
+                // the results loaded, so fall back to the button itself.
+                if (event.detail?.open === false) {
+                    window.setTimeout(() => {
+                        if (!wantsOpen && [null, document.body].includes(document.activeElement)) opener?.focus({ preventScroll: true });
+                    }, 0);
+                }
+            });
+            // Esc closes the open Accept all menu, not the review behind it.
+            modalState.modal.addEventListener('keydown', (event) => {
+                if (event.key !== 'Escape' || !modalState.acceptOptions || modalState.acceptOptions.hidden) return;
+                event.preventDefault();
+                event.stopPropagation();
+                toggleAcceptMenu(false);
+            });
+            modalState.acceptOptions?.addEventListener('focusout', (event) => {
+                const next = event.relatedTarget;
+                if (next instanceof Node && next !== modalState.acceptMenu && !modalState.acceptOptions.contains(next)) toggleAcceptMenu(false);
             });
         }
+
+        const toggleAcceptMenu = (open) => {
+            const { acceptMenu, acceptOptions } = modalState;
+            if (!acceptOptions || acceptOptions.hidden === !open) return;
+            const hadFocus = acceptOptions.contains(document.activeElement);
+            acceptOptions.hidden = !open;
+            acceptMenu?.setAttribute('aria-expanded', String(open));
+            if (open) acceptOptions.querySelector('button:not([hidden])')?.focus();
+            else if (hadFocus) acceptMenu?.focus();
+        };
+
+        // One message at a time: a newer one replaces one not read yet, and the same text twice is still read twice.
+        let announceTimer = null;
+        const announce = (message) => {
+            if (!(modalState.announcer instanceof HTMLElement)) return;
+            window.clearTimeout(announceTimer);
+            modalState.announcer.textContent = '';
+            if (message) announceTimer = window.setTimeout(() => { modalState.announcer.textContent = message; }, 100);
+        };
+
+        const setErrors = (message) => {
+            if (!(modalState.errors instanceof HTMLElement)) return;
+            modalState.errors.textContent = message;
+            modalState.errors.hidden = !message;
+        };
+
+        // What had focus before the review opened, for returning it.
+        let opener = null;
+        let lastOutside = null;
+        const trackFocus = (event) => {
+            if (event.target instanceof HTMLElement && !event.target.closest('[data-rk-modal]')) lastOutside = event.target;
+        };
+        document.addEventListener('focusin', trackFocus);
+
+        const canHoldFocus = (node) => node instanceof HTMLElement && Boolean(modalState.modal?.contains(node))
+            && node.getClientRects().length > 0 && !node.matches(':disabled') && !node.closest('[inert]');
+        // A review starts at the field's name: the start of what there is to read. While it loads, or while inspecting
+        // the field, that's hidden and the dialog's title stands in.
+        const focusStart = () => {
+            const start = isLoading || modalState.modal?.classList.contains('is-inspecting') ? modalState.title : modalState.field;
+            // The dialog element focuses [autofocus] once it has opened.
+            [modalState.title, modalState.field].forEach((node) => node?.toggleAttribute('autofocus', node === start));
+            start?.focus({ preventScroll: true });
+        };
+        // Focus stays on the control that was used. When that's gone, hidden or disabled, it goes back to the start.
+        const keepFocus = () => {
+            if (wantsOpen && !canHoldFocus(document.activeElement)) focusStart();
+        };
+
+        // Moves the panel up when it has grown, or the window shrunk, past the bottom edge.
+        const fitPanel = () => {
+            const panel = modalState.modal?.shadowRoot?.querySelector('dialog');
+            if (!panel?.open || sideBySide || modalState.modal.classList.contains('is-inspecting')) return;
+            const { top, height } = panel.getBoundingClientRect();
+            const highest = Math.max(12, window.innerHeight - height - 12);
+            if (top > highest) modalState.modal.style.setProperty('--rk-top', `${highest}px`);
+        };
+        const panelObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(fitPanel) : null;
+        window.addEventListener('resize', fitPanel);
 
         // The review session. Each suggestion opened gets one editor, kept until the review ends, so an edit lasts
         // whatever the dialog does next. The host's suggestions only change once a value is accepted.
@@ -174,6 +305,8 @@
         // the host moved on to another review meanwhile.
         const decide = async (save, failureMessage, loadingText = '') => {
             const mine = {};
+            const pressed = document.activeElement;
+            setErrors('');
             setDecision(mine);
             if (loadingText) setLoadingState(true, loadingText);
             let failure = null;
@@ -181,7 +314,11 @@
             if (decision !== mine) return false;
             setDecision(null);
             if (loadingText) setLoadingState(false);
-            if (failure) showDecisionError(failure.message || failureMessage);
+            if (failure) {
+                setErrors(failure.message || failureMessage);
+                if ((loadingText || !canHoldFocus(document.activeElement)) && canHoldFocus(pressed)) pressed.focus();
+                keepFocus();
+            }
             return !failure;
         };
 
@@ -202,14 +339,15 @@
             const button = modalState.sideBySide;
             if (!(button instanceof HTMLElement)) return;
             button.setAttribute('aria-pressed', String(sideBySide));
-            const label = sideBySide ? button.dataset.onLabel : button.dataset.offLabel;
-            button.setAttribute('aria-label', label);
-            button.title = label;
+            // Its name stays "Side by side"; aria-pressed says whether it's on.
+            button.title = sideBySide ? button.dataset.onLabel : button.dataset.offLabel;
             button.classList.toggle('is-on', sideBySide);
         };
 
         const teardown = () => {
             resetSession();
+            announce('');
+            toggleAcceptMenu(false);
             sideBySide = false;
             modalState.modal?.classList.remove('rk-modal--side-by-side');
             updateSideBySideButton();
@@ -238,10 +376,7 @@
             if (modalState.loadingText instanceof HTMLElement) {
                 modalState.loadingText.textContent = loadingMessage;
             }
-            if (modalState.errors instanceof HTMLElement) {
-                modalState.errors.textContent = '';
-                modalState.errors.hidden = true;
-            }
+            setErrors('');
             if (modalState.field instanceof HTMLElement) {
                 modalState.field.textContent = '';
             }
@@ -257,6 +392,7 @@
         const finishReview = async ({ reloadPage = false, completed = false } = {}) => {
             suggestions = [];
             currentIndex = 0;
+            if (reloadPage) rememberOpener(opener);
             teardown();
             // Let the caller record that the review was seen before the page reloads.
             if (typeof onFinish === 'function') {
@@ -273,6 +409,10 @@
         };
 
         const show = () => {
+            if (!wantsOpen) {
+                const active = document.activeElement;
+                opener = active instanceof HTMLElement && active !== document.body && !active.closest('[data-rk-modal]') ? active : lastOutside;
+            }
             wantsOpen = true;
             if (modalState.backdrop instanceof HTMLElement) {
                 modalState.backdrop.hidden = false;
@@ -281,6 +421,10 @@
                 modalState.modal.hidden = false;
                 const openDialog = () => {
                     if (wantsOpen && modalState.modal instanceof HTMLElement && !modalState.modal.hidden && typeof modalState.modal.show === 'function') {
+                        // With its own header the dialog element has no name, so it gets the title.
+                        const panel = modalState.modal.shadowRoot?.querySelector('dialog');
+                        panel?.setAttribute('aria-label', modalState.modal.getAttribute('label') || '');
+                        if (panel) panelObserver?.observe(panel);
                         modalState.modal.show('api');
                     }
                 };
@@ -375,6 +519,10 @@
             if (modalState.buttons instanceof HTMLElement) {
                 modalState.buttons.hidden = isLoading;
             }
+            if (isLoading) {
+                announce(String(message || loadingMessage));
+                keepFocus();
+            }
         };
 
         const showLoading = (message = loadingMessage) => {
@@ -385,10 +533,7 @@
             if (modalState.status instanceof HTMLElement) {
                 modalState.status.textContent = '';
             }
-            if (modalState.errors instanceof HTMLElement) {
-                modalState.errors.textContent = '';
-                modalState.errors.hidden = true;
-            }
+            setErrors('');
             if (modalState.field instanceof HTMLElement) {
                 modalState.field.textContent = '';
             }
@@ -396,14 +541,14 @@
                 modalState.editor.innerHTML = '';
             }
             clearSpotlight();
+            focusStart();
         };
 
         const placeReviewPanel = (anchor) => {
             const gap = 12;
             const viewportPadding = 12;
             const rect = anchor.getBoundingClientRect();
-            const availableHeight = Math.max(160, window.innerHeight - (viewportPadding * 2));
-            modalState.modal.style.setProperty('--rk-max-height', `${availableHeight}px`);
+            modalState.modal.style.setProperty('--rk-max-height', `max(160px, calc(100vh - ${viewportPadding * 2}px))`);
 
             const panel = modalState.modal.shadowRoot?.querySelector('dialog');
             const modalHeight = panel?.getBoundingClientRect().height || 320;
@@ -437,7 +582,8 @@
             if (!modalState.modal.classList.contains('is-inspecting')) placeReviewPanel(anchor);
         };
 
-        const renderCurrent = () => {
+        // opening: the review (or a new one in its place) starts here, rather than moving within it.
+        const renderCurrent = ({ opening = false } = {}) => {
             if (!suggestions.length) {
                 teardown();
                 return;
@@ -460,37 +606,30 @@
             const accept = modalState.modal.querySelector('[data-rk-accept]');
             if (accept) {
                 accept.disabled = validationErrors.length > 0 || !current.matchedHandle;
-                accept.textContent = 'Accept';
+                accept.textContent = labels.accept;
             }
             const rawDetails = modalState.modal.querySelector('[data-rk-raw]');
             const rawText = modalState.modal.querySelector('[data-rk-raw-value]');
             if (rawDetails && rawText) {
                 rawDetails.hidden = validationErrors.length === 0;
                 rawDetails.open = validationErrors.length > 0;
-                rawText.textContent = current.hasRawValue === false ? '(No value returned)' : JSON.stringify(Object.prototype.hasOwnProperty.call(current, 'rawValue') ? current.rawValue : current.value, null, 2);
+                rawText.textContent = current.hasRawValue === false ? labels.noValue : JSON.stringify(Object.prototype.hasOwnProperty.call(current, 'rawValue') ? current.rawValue : current.value, null, 2);
             }
             const displayMode = current?.reviewEditor?.displayMode || '';
             setModalDisplayMode(displayMode);
-            modalState.status.textContent = `${currentIndex + 1} of ${suggestions.length}`;
+            const position = labels.position.replace('{n}', currentIndex + 1).replace('{count}', suggestions.length);
+            modalState.status.textContent = position;
             if (modalState.summary instanceof HTMLElement) {
                 modalState.summary.hidden = appliedCount === 0 && unchangedCount === 0;
-                const summary = `${appliedCount} applied · ${unchangedCount} already matched`;
-                modalState.summary.textContent = summary;
+                const summary = labels.summary.replace('{applied}', appliedCount).replace('{unchanged}', unchangedCount);
+                // It's a live region: only touch it when the counts change.
+                if (modalState.summary.textContent !== summary) modalState.summary.textContent = summary;
                 modalState.summary.title = summary;
             }
-            modalState.field.textContent = current.displayFieldName || current.fieldName || '(Unmatched field)';
-            if (modalState.errors instanceof HTMLElement) {
-                if (validationErrors.length) {
-                    modalState.errors.textContent = validationErrors.join(' ') + (readonly ? ' This result is read-only. Skip it or regenerate.' : ' Correct the value below, then check and apply.');
-                    modalState.errors.hidden = false;
-                } else if (current.applicationError) {
-                    modalState.errors.textContent = 'Automatic application failed: ' + current.applicationError;
-                    modalState.errors.hidden = false;
-                } else {
-                    modalState.errors.textContent = '';
-                    modalState.errors.hidden = true;
-                }
-            }
+            const fieldName = fieldNameOf(current);
+            modalState.field.textContent = fieldName;
+            if (validationErrors.length) setErrors(`${validationErrors.join(' ')} ${readonly ? labels.readonly : labels.correct}`);
+            else setErrors(current.applicationError ? labels.autoFailed.replace('{error}', () => current.applicationError) : '');
             editorBlocked = readonly && validationErrors.length > 0;
             modalState.editor.hidden = editorBlocked;
             showDraft(current);
@@ -500,6 +639,11 @@
                 root: fieldRoot,
                 positionReviewModal: positionBelowField,
             });
+            fitPanel();
+            // Opening puts focus on the field's name, which reads it out; moving leaves focus alone, so say the name.
+            if (opening) focusStart();
+            else keepFocus();
+            announce([opening ? position : labels.move.replace('{position}', position).replace('{field}', () => fieldName), current.notice].filter(Boolean).join('. '));
         };
 
         const renderContext = (current) => {
@@ -515,6 +659,9 @@
             markable = comparisons && !collapsedEditor && isMarkable(current);
             // Without marks to show, a collapsed editor (Matrix, assets) still waits for its Edit control.
             editInPlace = markable || (collapsedEditor && !editorBlocked);
+            window.clearTimeout(redrawTimer);
+            redrawTimer = null;
+            if (markable) drawMarks(current);
             // Every field can be viewed side by side, so the button (and the way back) is always there, unless the
             // caller turned comparisons off.
             if (modalState.sideBySide instanceof HTMLElement) {
@@ -527,17 +674,30 @@
                 if (showComparison) runtime.renderComparison(modalState.compare.querySelector('[data-rk-compare-body]'), current.comparison);
             }
             // Column labels only matter side by side. Text is edited by clicking it, so only a collapsed editor
-            // (Matrix, assets) gets an Edit control, and its row shows without the label in the default view.
+            // (Matrix, assets) and marks that can't be typed in get an Edit control, which the keyboard needs too. Its
+            // row shows without the label in the default view.
             const columns = comparisons && sideBySide && !collapsedEditor;
-            const editButton = collapsedEditor && editInPlace;
+            const editButton = editInPlace && !(markable && marksEditable());
             modalState.modal.querySelectorAll('[data-rk-heading]').forEach((heading) => { heading.hidden = !(columns || editButton); });
             modalState.modal.querySelectorAll('[data-rk-heading-label]').forEach((label) => { label.hidden = !columns; });
             if (modalState.edit instanceof HTMLElement) modalState.edit.hidden = !editButton;
             renderCurrentSide(current, comparisons && sideBySide && !collapsedEditor);
-            window.clearTimeout(redrawTimer);
-            redrawTimer = null;
-            if (markable) drawMarks(current);
             setEditing(Boolean(collapsedEditor && current.validationErrors?.length));
+            nameScrollers(fieldNameOf(current));
+        };
+
+        const fieldNameOf = (current) => current.displayFieldName || current.fieldName || labels.unmatched;
+        // Values too long for their box scroll, so the keyboard has to reach them.
+        const nameScrollers = (name) => {
+            modalState.modal.querySelectorAll('[data-rk-current], .rk-compare__cell, .rk-compare__inline, .rk-compare__table, .rk-table__frame, [data-rk-raw-value]').forEach((box) => {
+                if (box.scrollHeight <= box.clientHeight + 1 && box.scrollWidth <= box.clientWidth + 1) {
+                    ['tabindex', 'role', 'aria-label'].forEach((attribute) => box.removeAttribute(attribute)); // from the last field
+                    return;
+                }
+                box.tabIndex = 0;
+                box.setAttribute('role', 'group');
+                box.setAttribute('aria-label', box.closest('[data-rk-current-side], .rk-compare__column--current') ? `${labels.current}: ${name}` : name);
+            });
         };
 
         // Short and long text alike: the suggestion is shown marked against the current value, and edited in place.
@@ -553,6 +713,7 @@
         // Marks always compare the current value with what the editor holds now, so they include edits.
         const markedType = (current) => (String(current.reviewEditor?.displayMode || '').toLowerCase() === 'richtext' ? 'html' : current.comparison.type);
         const markedReader = () => modalState.marked?.querySelector('[data-rk-reader]') || null;
+        const marksEditable = () => markedReader()?.contentEditable === 'true';
         const drawMarks = (current, options = {}) => {
             if (!(modalState.marked instanceof HTMLElement) || !(modalState.editor instanceof HTMLElement)) return;
             runtime.renderMarkedSuggestion(modalState.marked, {
@@ -563,7 +724,7 @@
             // The marked text is where you edit: click or select anywhere in it and type. Marks stay while you do.
             // Only when the marks read back as exactly the value (rich text with structure the marks can't draw,
             // nested lists or block classes, say, would lose it), else a click opens the editor as before.
-            if (editInPlace && typeof runtime.makeMarkedEditable === 'function' && marksRoundTrip(current)) runtime.makeMarkedEditable(markedReader());
+            if (editInPlace && typeof runtime.makeMarkedEditable === 'function' && marksRoundTrip(current)) runtime.makeMarkedEditable(markedReader(), fieldNameOf(current));
         };
 
         const normalizedValue = (value, type) => (type === 'html'
@@ -606,6 +767,9 @@
             }
             const point = focused && selection?.rangeCount && reader.contains(selection.focusNode)
                 ? runtime.markedTextOffset(reader, selection.focusNode, selection.focusOffset) : null;
+            // Someone can tab on to the change buttons before the marks redraw.
+            const controls = () => Array.from(modalState.marked.querySelectorAll('button'));
+            const control = controls().indexOf(document.activeElement);
             const scroll = reader.scrollTop;
             drawMarks(current, { keepScroll: true });
             const next = markedReader();
@@ -614,18 +778,16 @@
             if (focused) {
                 next.focus({ preventScroll: true });
                 runtime.placeMarkedCaret(next, point);
+            } else if (control >= 0) {
+                (controls()[control] || next).focus({ preventScroll: true });
             }
         };
 
         const setEditing = (on) => {
             editing = Boolean(on) && editInPlace;
             if (!editing && modalState.editor instanceof HTMLElement) modalState.editor.style.marginTop = '';
-            if (modalState.marked instanceof HTMLElement) {
-                modalState.marked.hidden = !markable || editing;
-                // Keyboard users reach the marked text with Tab and type in it (it's the editor itself).
-                if (markable && !markedReader()?.isContentEditable) modalState.marked.tabIndex = 0;
-                else modalState.marked.removeAttribute('tabindex');
-            }
+            // Keyboard users reach the marked text with Tab and type in it, or use Edit when it can't be typed in.
+            if (modalState.marked instanceof HTMLElement) modalState.marked.hidden = !markable || editing;
             if (modalState.editor instanceof HTMLElement) modalState.editor.hidden = editorBlocked || (editInPlace && !editing);
             modalState.modal?.classList.toggle('is-editing', editing);
             if (modalState.edit instanceof HTMLElement) {
@@ -667,7 +829,6 @@
             if (!(side instanceof HTMLElement) || !(target instanceof HTMLElement)) return;
             side.hidden = !show;
             modalState.modal.querySelector('[data-rk-review]')?.classList.toggle('rk-review--columns', show);
-            target.inert = false;
             target.innerHTML = '';
             target.className = 'rk-review__value';
             if (!show) return;
@@ -675,7 +836,8 @@
             if (value !== undefined) {
                 runtime.renderReviewEditor({ suggestion: { ...current, value, validationErrors: [] }, container: target });
                 // Read-only, and without ids or label targets that would steal clicks meant for the suggested side.
-                target.inert = true;
+                // Disabled rather than inert, so screen readers can still read the current value.
+                target.querySelectorAll('label[for]').forEach((node) => target.querySelector(`#${CSS.escape(node.htmlFor)}`)?.setAttribute('aria-label', node.textContent.trim()));
                 target.querySelectorAll('input, select, textarea, button').forEach((control) => { control.disabled = true; });
                 target.querySelectorAll('[contenteditable]').forEach((node) => node.setAttribute('contenteditable', 'false'));
                 target.querySelectorAll('[id]').forEach((node) => node.removeAttribute('id'));
@@ -842,7 +1004,7 @@
         });
         modalState.marked?.addEventListener('click', (event) => {
             // The marked text edits itself now: the browser puts the caret (or selection) where you click.
-            if (markedReader()?.isContentEditable) return;
+            if (marksEditable()) return;
             // Rail marks, arrows and links keep their own meaning; selecting text to copy isn't editing.
             if (!(event.target instanceof Element) || event.target.closest('button, a')) return;
             if (window.getSelection && !window.getSelection().isCollapsed) return;
@@ -851,12 +1013,6 @@
             const node = caret ? caret.offsetNode : range?.startContainer;
             const offset = caret ? caret.offset : range?.startOffset;
             startEditing(node && modalState.marked.contains(node) ? { node, offset, y: event.clientY } : null);
-        });
-        modalState.marked?.addEventListener('keydown', (event) => {
-            if (markedReader()?.isContentEditable) return;
-            if (event.target !== modalState.marked || (event.key !== 'Enter' && event.key !== ' ')) return;
-            event.preventDefault();
-            startEditing();
         });
         // The Edit/Done control keeps focus where it is, so pressing Done doesn't first end editing on its own.
         modalState.edit?.addEventListener('mousedown', (event) => event.preventDefault());
@@ -882,6 +1038,7 @@
             const current = shown;
             if (!current) return;
             renderContext(current);
+            keepFocus();
             if (!sideBySide) {
                 focusMatchedField(current.matchedHandle, { root: fieldRoot, positionReviewModal: positionBelowField });
             }
@@ -894,7 +1051,7 @@
             const accept = modalState.modal.querySelector('[data-rk-accept]');
             if (accept) {
                 accept.disabled = false;
-                accept.textContent = current.validationErrors?.length ? 'Check & apply' : 'Accept';
+                accept.textContent = current.validationErrors?.length ? labels.checkApply : labels.accept;
             }
         };
         modalState.editor?.addEventListener('input', allowCorrection);
@@ -914,16 +1071,10 @@
             appliedCount = applied;
             unchangedCount = unchanged;
             if (suggestions.length) {
-                renderCurrent();
+                renderCurrent({ opening: true });
                 return;
             }
             teardown();
-        };
-
-        const showDecisionError = (message) => {
-            if (!(modalState.errors instanceof HTMLElement)) return;
-            modalState.errors.textContent = message;
-            modalState.errors.hidden = false;
         };
 
         const handleDocumentClick = async (event) => {
@@ -951,18 +1102,11 @@
                 return;
             }
 
-            const acceptOptions = modalState.modal?.querySelector('[data-rk-accept-options]');
-            const acceptMenu = modalState.modal?.querySelector('[data-rk-accept-menu]');
             if (ownControl('[data-rk-accept-menu]')) {
-                const open = acceptOptions?.hidden !== false;
-                if (acceptOptions) acceptOptions.hidden = !open;
-                acceptMenu?.setAttribute('aria-expanded', String(open));
+                toggleAcceptMenu(modalState.acceptOptions?.hidden !== false);
                 return;
             }
-            if (acceptOptions && !acceptOptions.hidden) {
-                acceptOptions.hidden = true;
-                acceptMenu?.setAttribute('aria-expanded', 'false');
-            }
+            toggleAcceptMenu(false);
 
             if (ownControl('[data-rk-close]')) {
                 finishReview({ reloadPage: true });
@@ -982,7 +1126,7 @@
             if (ownControl('[data-rk-reject]')) {
                 const current = suggestions[currentIndex];
                 if (!current) return;
-                if (!await decide(() => rejectSuggestion?.(current), 'Could not reject this result.')) return;
+                if (!await decide(() => rejectSuggestion?.(current), labels.rejectFailed)) return;
                 dropDraft(current);
                 suggestions.splice(currentIndex, 1);
                 if (!suggestions.length) finishReview({ reloadPage: true, completed: true });
@@ -999,7 +1143,7 @@
                 if (current.validationErrors?.length && (!drafts.get(current).corrected || ['tablePreview', 'iconPreview', 'linkPreview'].includes(editorType))) return;
                 const value = editorType === 'tablePreview' ? current.value : readDraft(current);
                 if (current.matchedHandle) {
-                    if (!await decide(() => applySuggestion({ ...current, value }), 'Suggestion could not be applied to the matched field.')) return;
+                    if (!await decide(() => applySuggestion({ ...current, value }), labels.applyFailed)) return;
                     if (current.state !== 'applied') {
                         current.state = 'applied';
                         appliedCount++;
@@ -1022,7 +1166,7 @@
                 const items = suggestions
                     .filter((item) => item.state !== 'applied' || isEdited(item))
                     .map((item) => (isEdited(item) ? { ...item, value: readDraft(item) } : item));
-                if (!await decide(() => acceptAll(items), 'The suggestions could not be applied.', 'Saving…')) return;
+                if (!await decide(() => acceptAll(items), labels.allFailed, labels.saving)) return;
                 finishReview({ reloadPage: true, completed: true });
                 return;
             }
@@ -1050,6 +1194,9 @@
         const destroy = () => {
             clear();
             document.removeEventListener('click', handleDocumentClick);
+            document.removeEventListener('focusin', trackFocus);
+            window.removeEventListener('resize', fitPanel);
+            panelObserver?.disconnect();
             window.removeEventListener('resize', queueSpotlightRefresh);
             document.removeEventListener('scroll', queueSpotlightRefresh, true);
             modalState.backdrop?.remove();

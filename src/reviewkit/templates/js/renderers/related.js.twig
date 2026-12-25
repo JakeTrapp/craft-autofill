@@ -71,16 +71,20 @@
                 if (currentTitles && !currentTitles.has(title)) {
                     chip.classList.add('is-added');
                     chip.appendChild(document.createElement('span')).className = 'rk-related-chip__badge';
-                    chip.lastChild.textContent = runtime.comparisonLabels?.added || 'Added';
+                    chip.lastChild.textContent = editorLabels.added;
                 }
 
                 const remove = document.createElement('button');
                 remove.type = 'button';
                 remove.className = 'rk-related-chip__remove';
-                remove.setAttribute('aria-label', `Remove ${title}`);
+                remove.setAttribute('aria-label', editorLabels.remove.replace('{title}', () => title));
                 remove.textContent = '×';
                 remove.addEventListener('click', () => {
+                    // Focus goes to the next chip's button, or back to the field's name after the last one.
+                    const next = (chip.nextElementSibling || chip.previousElementSibling)?.querySelector('button')
+                        || chip.closest('[data-rk-modal]')?.querySelector('[data-rk-field]');
                     chip.remove();
+                    next?.focus();
                 });
                 chip.appendChild(remove);
 

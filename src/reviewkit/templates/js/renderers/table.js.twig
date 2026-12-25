@@ -30,7 +30,7 @@
             if (rowCount === 0) {
                 const empty = document.createElement('p');
                 empty.className = 'rk-table__empty';
-                empty.textContent = 'No table rows were suggested.';
+                empty.textContent = editorLabels.noRows;
                 frame.replaceChildren(empty);
                 return;
             }

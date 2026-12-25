@@ -2,7 +2,7 @@
 <div class="rk-link" data-rk-input="link-preview">
     <div class="rk-link__header">
         <span class="rk-link__type" data-rk-input="link-preview-type"></span>
-        <span class="rk-link__target" data-rk-input="link-preview-target-badge" hidden>Opens in new tab</span>
+        <span class="rk-link__target" data-rk-input="link-preview-target-badge" hidden>{{ 'Opens in new tab'|t('autofill') }}</span>
     </div>
     <div class="rk-link__destination" data-rk-input="link-preview-destination"></div>
     <div class="rk-link__supporting">
@@ -13,11 +13,11 @@
     </div>
     <div class="rk-link__extras" data-rk-input="link-preview-extras" hidden>
         <span class="rk-link__extra" data-rk-input="link-preview-label-row" hidden>
-            <span class="rk-link__extra-prefix">Label:</span>
+            <span class="rk-link__extra-prefix">{{ 'Label:'|t('autofill') }}</span>
             <span data-rk-input="link-preview-label"></span>
         </span>
         <span class="rk-link__extra" data-rk-input="link-preview-suffix-row" hidden>
-            <span class="rk-link__extra-prefix">Suffix:</span>
+            <span class="rk-link__extra-prefix">{{ 'Suffix:'|t('autofill') }}</span>
             <span class="code" data-rk-input="link-preview-suffix"></span>
         </span>
     </div>

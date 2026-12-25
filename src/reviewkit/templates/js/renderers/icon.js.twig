@@ -14,7 +14,7 @@
             const iconName = asString(suggestion.value ?? '').trim();
 
             if (name instanceof HTMLElement) {
-                name.textContent = iconName || '(none)';
+                name.textContent = iconName || editorLabels.noIcon;
             }
 
             if (!(glyph instanceof HTMLElement)) {

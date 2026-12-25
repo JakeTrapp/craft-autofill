@@ -12,6 +12,8 @@
                 editor.className = 'rk-richtext-editor text fullwidth';
                 editor.setAttribute('contenteditable', 'true');
                 editor.setAttribute('spellcheck', 'true');
+                editor.setAttribute('role', 'textbox');
+                editor.setAttribute('aria-multiline', 'true');
                 editor.dataset.rkInput = 'richtext';
                 editor.replaceChildren(runtime.sanitizeHtml(suggestion.value ?? ''));
                 container.appendChild(editor);

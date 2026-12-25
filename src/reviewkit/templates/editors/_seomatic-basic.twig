@@ -4,7 +4,7 @@
 <div class="rk-editor-seomatic" data-rk-input="seomatic-basic">
     <div data-rk-field-wrap="seoTitle">
         {{ forms.textareaField({
-            label: 'SEO Title',
+            label: 'SEO Title'|t('autofill'),
             rows: 2,
             value: '',
             inputAttributes: {
@@ -17,12 +17,12 @@
 
     <div data-rk-field-wrap="siteNamePosition">
         {{ forms.selectField({
-            label: 'Site Name Position',
+            label: 'Site Name Position'|t('autofill'),
             options: [
-                { label: 'Select position', value: '' },
-                { label: 'before', value: 'before' },
-                { label: 'after', value: 'after' },
-                { label: 'none', value: 'none' },
+                { label: 'Select position'|t('autofill'), value: '' },
+                { label: 'before'|t('autofill'), value: 'before' },
+                { label: 'after'|t('autofill'), value: 'after' },
+                { label: 'none'|t('autofill'), value: 'none' },
             ],
             value: '',
             inputAttributes: {
@@ -35,7 +35,7 @@
 
     <div data-rk-field-wrap="seoDescription">
         {{ forms.textareaField({
-            label: 'SEO Description',
+            label: 'SEO Description'|t('autofill'),
             rows: 4,
             value: '',
             inputAttributes: {
@@ -48,7 +48,7 @@
 
     <div data-rk-field-wrap="seoKeywords">
         {{ forms.textareaField({
-            label: 'SEO Keywords',
+            label: 'SEO Keywords'|t('autofill'),
             rows: 2,
             value: '',
             inputAttributes: {
