@@ -22,7 +22,7 @@
             <div class="af-bulk-empty">{{ 'No available workflows.'|t('autofill') }}</div>
         {% else %}
             <h2 class="af-bulk-prompt">{{ 'Choose a workflow'|t('autofill') }}</h2>
-            <div class="af-bulk-workflows" aria-label="{{ 'Choose a workflow'|t('autofill') }}">
+            <div class="af-bulk-workflows" role="group" aria-label="{{ 'Choose a workflow'|t('autofill') }}">
                 {% for option in workflowOptions %}
                     {% set workflow = option.workflow %}
                     <article class="af-bulk-workflow" data-workflow="{{ workflow.handle }}">
@@ -58,7 +58,7 @@
                 {{ hiddenInput('siteId', site.id) }}
                 <div class="af-bulk-section-heading">
                     <div>
-                        <h2>{{ workflow.scope == 'asset' ? 'Choose assets'|t('autofill') : 'Choose entries'|t('autofill') }}</h2>
+                        <h2 tabindex="-1">{{ workflow.scope == 'asset' ? 'Choose assets'|t('autofill') : 'Choose entries'|t('autofill') }}</h2>
                     </div>
                 </div>
                 {{ forms.elementSelectField({
@@ -136,7 +136,11 @@
         window.history.replaceState(window.history.state, '', url.toString());
     }
     document.querySelectorAll('[data-select-workflow]').forEach(button => {
-        button.addEventListener('click', () => selectWorkflow(button.dataset.selectWorkflow));
+        button.addEventListener('click', () => {
+            selectWorkflow(button.dataset.selectWorkflow);
+            // The clicked button is now hidden, so move focus to the next step.
+            document.querySelector('[data-workflow-panel]:not([hidden]) h2')?.focus();
+        });
     });
     changeWorkflow?.addEventListener('click', () => {
         selectWorkflow('');

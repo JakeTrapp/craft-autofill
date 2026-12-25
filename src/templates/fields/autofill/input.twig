@@ -90,8 +90,10 @@
             </button>
             {{ runtimeUi.actions(true, isTestMode ? 'Preview'|t('app') : 'Run'|t('autofill'), field.name ?: field.workflowHandle) }}
         </div>
-        <p class="autofill-sidebar-state" data-autofill-sidebar-state role="status" aria-live="polite" hidden></p>
+        <p class="autofill-sidebar-state" data-autofill-sidebar-state hidden></p>
     {% endif %}
+    {# Outside the collapsible body, so the sidebar launcher announces while collapsed. #}
+    <p class="visually-hidden" data-autofill-live role="status" aria-live="polite" aria-atomic="true"></p>
     <div class="autofill-runtime__body"{% if isSidebar %} id="{{ autofillDomId }}-body" data-autofill-sidebar-body hidden{% endif %}>
         <div class="autofill-runtime__primary">
             {% if (inboxReview ?? false) or (nextReviewUrl ?? null) %}
@@ -110,11 +112,10 @@
             {% endif %}
             {% if not isSidebar %}{{ runtimeUi.actions(false, actionButtonLabel, field.name ?: field.workflowHandle) }}{% endif %}
             {% if isSidebar %}
-                <p class="autofill-runtime__status" data-autofill-run-status role="status" aria-live="polite" hidden></p>
+                <p class="autofill-runtime__status" data-autofill-run-status hidden></p>
             {% else %}
-                {# The one extra line: errors, the background-save warning and permission notes. Announcements go through the live region below. #}
+                {# The one extra line: errors, the background-save warning and permission notes. Announcements go through the live region above. #}
                 <div class="autofill-runtime__status" data-autofill-run-status hidden></div>
-                <p class="visually-hidden" data-autofill-live role="status" aria-live="polite" aria-atomic="true"></p>
             {% endif %}
         </div>
         {% if isTestMode %}
@@ -317,12 +318,13 @@
 .autofill-sidebar-name:focus-visible { outline: 2px solid var(--focus-color, #25638d); outline-offset: 2px; border-radius: 3px; }
 .autofill-sidebar-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
 .autofill-sidebar-actions .btn { min-height: 30px; padding: 5px 9px; font-size: 12px; }
-.autofill-sidebar-actions [data-autofill-generate]:not(.submit, :disabled) {
+.autofill-sidebar-actions [data-autofill-generate]:not(.submit, [aria-disabled="true"]) {
     --button-bg: var(--teal-700, #0f766e);
     --button-bg--hover: var(--teal-800, #115e59);
     --button-bg--active: var(--teal-900, #134e4a);
     color: #fff;
 }
+.autofill-sidebar-actions [aria-disabled="true"] { cursor: default; }
 .autofill-sidebar-description { margin: 0; font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .autofill-sidebar-description + .field { padding-top: 8px; }
 .autofill-sidebar-actions .autofill-sidebar-icon { width: 27px; padding: 5px; background: transparent; box-shadow: none; }

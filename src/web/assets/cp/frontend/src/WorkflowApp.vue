@@ -28,6 +28,9 @@ function resetPanelOnOutsideClick(event: PointerEvent) {
 }
 onMounted(() => {
   document.addEventListener('pointerdown', resetPanelOnOutsideClick);
+  // Plugin Kit's lightswitch also exposes an unnamed form checkbox; only its labelled switch button should reach screen readers.
+  const share = page.value?.querySelector<HTMLElement & { updateComplete?: Promise<unknown> }>('.af-share-switch');
+  void share?.updateComplete?.then(() => share.shadowRoot?.querySelector('input')?.setAttribute('aria-hidden', 'true'));
   const header = document.querySelector('#header');
   if (header) {
     headerObserver = new ResizeObserver(() => page.value?.style.setProperty('--af-header-offset', `${header.getBoundingClientRect().height}px`));
@@ -407,7 +410,7 @@ function updateValue(target: any, key: string, event: Event, numeric = false) {
         <SortableFields :items="workflow.rows" :locked="lockedOutputs" :readonly="readOnly" label="output" @reorder="(from, to) => workflow.rows.splice(to, 0, workflow.rows.splice(from, 1)[0])" @remove="index => workflow.rows.splice(index, 1)">
         <template #default="{ row, index }">
         <details class="af-output" :class="{ 'af-output--disabled': !row.enabled, 'af-field--error': unavailableField(row.targetFieldUid), 'af-field--attention': !unavailableField(row.targetFieldUid) && needsInstructions(row) }" :open="activePanel === 'output' && expandedOutputs.has(row)">
-          <summary class="af-output-summary" @click.prevent.stop="toggleField('output', row)"><span v-if="fieldIcon(row.targetFieldUid)" class="cp-icon medium af-field-type-icon" aria-hidden="true" v-html="fieldIcon(row.targetFieldUid)"></span><span class="af-field-heading"><strong>{{ fieldName(row.targetFieldUid, 'Unassigned output field') }}</strong><span v-if="unavailableField(row.targetFieldUid)" class="af-field-status af-field-status--error">Unavailable</span><span v-else-if="needsInstructions(row)" class="af-field-status af-field-status--attention">Needs instructions</span><span v-else-if="row.prompt?.trim()" class="af-instruction-preview">{{ row.prompt }}</span></span></summary>
+          <summary class="af-output-summary" @click.prevent.stop="toggleField('output', row)"><span v-if="fieldIcon(row.targetFieldUid)" class="cp-icon medium af-field-type-icon" aria-hidden="true" v-html="fieldIcon(row.targetFieldUid)"></span><span class="af-field-heading"><strong>{{ fieldName(row.targetFieldUid, 'Unassigned output field') }}</strong><span v-if="unavailableField(row.targetFieldUid)" class="af-field-status af-field-status--error">Unavailable</span><span v-else-if="!row.enabled" class="af-field-status">Disabled</span><span v-else-if="needsInstructions(row)" class="af-field-status af-field-status--attention">Needs instructions</span><span v-else-if="row.prompt?.trim()" class="af-instruction-preview">{{ row.prompt }}</span></span></summary>
           <fieldset class="af-row-body" style="border:0;margin:0;min-width:0" :disabled="lockedOutputs.includes(row)">
             <p v-if="lockedOutputs.includes(row)" class="light">Automatic output. You do not have permission to change this field.</p>
             <p v-if="unavailableField(row.targetFieldUid)" class="af-error">This field is unavailable in the selected layout. Remove this card and add a replacement field.</p>
@@ -484,7 +487,7 @@ function updateValue(target: any, key: string, event: Event, numeric = false) {
       <NativeFieldPicker :open="pickerMode !== null" :anchor="pickerAnchor" :label="pickerMode === 'context' ? 'Add context field' : 'Add output field'" @close="pickerMode = null" @show="fieldSearchInput?.focus()" @hidden="finishFieldPicker">
         <div class="fld-library af-native-field-picker">
           <div class="texticon search icon"><input ref="fieldSearchInput" v-model="fieldSearch" class="text fullwidth" type="search" aria-label="Search fields" placeholder="Search" autocomplete="off" /></div>
-          <div class="fld-field-library">
+          <div class="fld-field-library" tabindex="0" role="group" aria-label="Fields">
             <div v-for="group in pickerGroups" :key="group.label" class="fld-field-group">
               <h6>{{ group.label }}</h6>
               <button v-for="field in group.fields" :key="field.uid" type="button" class="fld-element fld-field af-native-field-choice" :disabled="!!usedPlacement(field.uid)" @click="chooseField(field)">
@@ -492,7 +495,7 @@ function updateValue(target: any, key: string, event: Event, numeric = false) {
                 <span class="field-name"><span class="fld-element-label"><h4>{{ field.name }}{{ pickerMode === 'output' && field.availableInLiteVersion === false ? ' · Pro' : '' }}</h4></span><span v-if="usedPlacement(field.uid) || field.handle" class="fld-attribute"><span class="smalltext light fld-attribute-label" :class="{ code: !usedPlacement(field.uid) }">{{ usedPlacement(field.uid) || field.handle }}</span></span></span>
               </button>
             </div>
-            <p v-if="!pickerFields.length" class="light">{{ fieldSearch ? 'No matching fields.' : 'No fields available for this content type.' }}</p>
+            <p class="light" role="status">{{ pickerFields.length ? '' : fieldSearch ? 'No matching fields.' : 'No fields available for this content type.' }}</p>
           </div>
         </div>
       </NativeFieldPicker>

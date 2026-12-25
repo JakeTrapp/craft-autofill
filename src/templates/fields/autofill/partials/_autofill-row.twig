@@ -16,7 +16,7 @@
         <div class="target-prompt-row">
             <div class="field target-field-col">
                 <div class="heading">
-                    <label>
+                    <label for="rows-{{ rowId }}-target">
                         Target Field
                         {% include 'autofill/fields/autofill/partials/_help-tip.twig' with {
                             tooltipHtml: 'Choose which entry field this row will update when suggestions are accepted. <a href="' ~ supportedFieldsDocsUrl ~ '" target="_blank" rel="noopener">See supported fields</a>.',
@@ -26,7 +26,7 @@
                 </div>
                 <div class="input ltr">
                     <div class="select target-field-select-wrap">
-                        <select class="js-target-field-select" name="rows[{{ rowId }}][targetFieldUid]">
+                        <select id="rows-{{ rowId }}-target" class="js-target-field-select" name="rows[{{ rowId }}][targetFieldUid]">
                             {% for option in supportedFieldOptions %}
                                 <option
                                     value="{{ option.value }}"
@@ -43,7 +43,7 @@
 
             <div class="field prompt-col">
                 <div class="heading">
-                    <label>
+                    <label for="rows-{{ rowId }}-prompt">
                         Prompt
                         {% include 'autofill/fields/autofill/partials/_help-tip.twig' with {
                             tooltipHtml: 'This instruction is sent for this specific target field. Keep it direct and field-specific. <a href="' ~ generationRowsDocsUrl ~ '" target="_blank" rel="noopener">Learn more</a>.',
@@ -52,7 +52,7 @@
                     </label>
                 </div>
                 <div class="input ltr">
-                    <textarea class="text fullwidth" rows="2" name="rows[{{ rowId }}][prompt]" placeholder="Describe how this field should be generated">{{ row.prompt ?? '' }}</textarea>
+                    <textarea id="rows-{{ rowId }}-prompt" class="text fullwidth" rows="2" name="rows[{{ rowId }}][prompt]" placeholder="Describe how this field should be generated">{{ row.prompt ?? '' }}</textarea>
                 </div>
             </div>
         </div>
@@ -62,13 +62,13 @@
             <div class="autofill-advanced-body">
                 <div class="field lights-row">
                     <div class="heading">
-                        <label>
+                        <span class="autofill-group-heading">
                             Behavior
                             {% include 'autofill/fields/autofill/partials/_help-tip.twig' with {
                                 tooltipHtml: 'These switches control review flow, whether current values are sent to the model, and whether this row is active. <a href="' ~ advancedRowSettingsDocsUrl ~ '" target="_blank" rel="noopener">Learn more</a>.',
                                 tooltipText: 'These switches control review flow, whether current values are sent to the model, and whether this row is active. Learn more in the advanced row settings docs.'
                             } only %}
-                        </label>
+                        </span>
                     </div>
                     <div class="input ltr autofill-row-toggles">
                         <label class="checkbox-label">
@@ -121,13 +121,13 @@
 
                 <div class="field lights-row autofill-seomatic-config" data-seomatic-config hidden>
                     <div class="heading">
-                        <label>
+                        <span class="autofill-group-heading">
                             SEO Prompt Includes
                             {% include 'autofill/fields/autofill/partials/_help-tip.twig' with {
                                 tooltipHtml: 'Control which SEO properties are included in the AI contract for SEOmatic target fields. <a href="' ~ advancedRowSettingsDocsUrl ~ '" target="_blank" rel="noopener">Learn more</a>.',
                                 tooltipText: 'Control which SEO properties are included in the AI contract for SEOmatic target fields. Learn more in the advanced row settings docs.'
                             } only %}
-                        </label>
+                        </span>
                     </div>
                     <div class="input ltr autofill-row-toggles">
                         <label class="checkbox-label" data-seomatic-option="seoTitle">
@@ -155,13 +155,13 @@
 
                 <div class="field lights-row autofill-related-config" data-related-config hidden>
                     <div class="heading">
-                        <label>
+                        <span class="autofill-group-heading">
                             Related Selection Scope
                             {% include 'autofill/fields/autofill/partials/_help-tip.twig' with {
                                 tooltipHtml: 'Choose whether AI sees all candidates or only a Top N shortlist. Top N keeps prompts smaller and faster. <a href="' ~ advancedRowSettingsDocsUrl ~ '" target="_blank" rel="noopener">Learn more</a>.',
                                 tooltipText: 'Choose whether AI sees all candidates or only a Top N shortlist. Top N keeps prompts smaller and faster. Learn more in the advanced row settings docs.'
                             } only %}
-                        </label>
+                        </span>
                     </div>
                     <div class="input ltr">
                         <div style="display:grid;grid-template-columns:minmax(160px,240px) minmax(140px,180px);gap:10px;align-items:end;">
@@ -198,13 +198,13 @@
 
                 <div class="field lights-row autofill-link-config" data-link-config hidden>
                     <div class="heading">
-                        <label>
+                        <span class="autofill-group-heading">
                             Link Candidate Scope
                             {% include 'autofill/fields/autofill/partials/_help-tip.twig' with {
                                 tooltipHtml: 'Control how many entry, category, and asset candidates are sent to AI for Link fields. Text-based link types do not use these candidate lists. <a href="' ~ advancedRowSettingsDocsUrl ~ '" target="_blank" rel="noopener">Learn more</a>.',
                                 tooltipText: 'Control how many entry, category, and asset candidates are sent to AI for Link fields. Text-based link types do not use these candidate lists. Learn more in the advanced row settings docs.'
                             } only %}
-                        </label>
+                        </span>
                     </div>
                     <div class="input ltr">
                         {% set linkModes = [

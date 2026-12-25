@@ -460,9 +460,12 @@
     let index = container.querySelectorAll('[data-row]').length;
     let contextIndex = contextContainer ? contextContainer.querySelectorAll('[data-context-row]').length : 0;
 
+    // Cloned rows need their own help tip IDs.
+    const uniqueTipIds = (html, token) => html.replace(/autofill-help-\d+/g, `$&-${token}`);
+
     const addRow = () => {
         const token = `new-${index++}`;
-        const html = template.innerHTML.split('__INDEX__').join(token);
+        const html = uniqueTipIds(template.innerHTML.split('__INDEX__').join(token), token);
         container.insertAdjacentHTML('beforeend', html);
         const row = container.lastElementChild;
         initRowSelectize(row);
@@ -476,7 +479,7 @@
         }
 
         const token = `new-context-${contextIndex++}`;
-        const html = contextTemplate.innerHTML.split('__CONTEXT_INDEX__').join(token);
+        const html = uniqueTipIds(contextTemplate.innerHTML.split('__CONTEXT_INDEX__').join(token), token);
         contextContainer.insertAdjacentHTML('beforeend', html);
         const row = contextContainer.lastElementChild;
         initContextSelectize(row);

@@ -1,12 +1,12 @@
 <div class="field" data-autofill-row-settings-field>
     <div class="heading">
-        <label>
+        <span class="autofill-group-heading">
             Field Configuration Rows
             {% include 'autofill/fields/autofill/partials/_help-tip.twig' with {
                 tooltipHtml: 'Rows run in order. Each row targets one field and defines how AI should generate or review that field value. <a href="' ~ generationRowsDocsUrl ~ '" target="_blank" rel="noopener">Learn more</a>.',
                 tooltipText: 'Rows run in order. Each row targets one field and defines how AI should generate or review that field value. Learn more in the generation rows docs.'
             } only %}
-        </label>
+        </span>
     </div>
 
     {{ hiddenInput('rows', '') }}

@@ -85,7 +85,7 @@
                 <dt class="heading">{{ 'Workflow'|t('autofill') }}</dt>
                 <dd class="value gap-s">
                     <span class="flex-grow">{{ workflow.name }}</span>
-                    {% if isNew and canChangeWorkflow %}<a class="nowrap" href="{{ url('autofill/automations/new') }}">{{ 'Change'|t('autofill') }}</a>{% endif %}
+                    {% if isNew and canChangeWorkflow %}<a class="nowrap" style="color: var(--blue-700, #1d4ed8)" href="{{ url('autofill/automations/new') }}">{{ 'Change'|t('autofill') }}</a>{% endif %}
                 </dd>
             </div>
             {% if not isNew %}

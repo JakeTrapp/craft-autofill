@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref } from 'vue';
+import { nextTick, onBeforeUnmount, ref } from 'vue';
 const props = defineProps<{ items: any[]; label: string; locked?: any[]; readonly?: boolean }>();
 const emit = defineEmits<{ reorder: [from: number, to: number]; remove: [index: number] }>();
 const root = ref<HTMLElement>();
@@ -43,6 +43,17 @@ function reorder(from: number, to: number) {
   emit('reorder', from, to);
   announcement.value = `Field moved to position ${to + 1} of ${props.items.length}.`;
 }
+async function remove(index: number) {
+  emit('remove', index);
+  await nextTick();
+  announcement.value = `Field removed. ${props.items.length} left.`;
+  // The clicked button is gone: focus the nearest one that can be used, or the panel's Add button when there is none.
+  const buttons = [...(root.value?.querySelectorAll<HTMLButtonElement>(':scope > .af-sort-item > .af-remove-field') || [])];
+  const next = buttons.slice(index).find(button => !button.disabled)
+    ?? buttons.slice(0, index).reverse().find(button => !button.disabled)
+    ?? root.value?.closest('.af-builder-panel')?.querySelector<HTMLElement>('.af-panel-header > :last-child');
+  next?.focus();
+}
 function finish() {
   if (moved && dragging.value >= 0) reorder(dragging.value, destination.value);
   cancel();
@@ -61,7 +72,7 @@ onBeforeUnmount(cancel);
     <div v-for="(row, index) in items" :key="itemKey(row)" class="af-sort-item" :class="{ 'af-sort-item--dragging': dragging === index, 'af-drop-before': marker(index), 'af-drop-after': dragging >= 0 && destination === items.length - 1 && destination !== dragging && index === items.length - 1 }">
       <button type="button" class="af-drag-handle" :disabled="readonly || locked?.includes(row)" :aria-label="`Reorder ${label} field ${index + 1}`" title="Drag to reorder. Use Up or Down arrows to move with the keyboard." @pointerdown="start($event, index)" @pointermove="move" @pointerup="finish" @pointercancel="cancel" @lostpointercapture="cancel" @keydown.up.prevent="reorder(index, index - 1)" @keydown.down.prevent="reorder(index, index + 1)"><svg width="12" height="18" viewBox="0 0 12 18" aria-hidden="true"><circle v-for="(point, i) in [[3,4],[9,4],[3,9],[9,9],[3,14],[9,14]]" :key="i" :cx="point[0]" :cy="point[1]" r="1.4" fill="currentColor" /></svg></button>
       <slot :row="row" :index="index" />
-      <button type="button" class="af-remove-field" :disabled="readonly || locked?.includes(row)" :aria-label="`Remove ${label} field ${index + 1}`" title="Remove field" @click="emit('remove', index)">×</button>
+      <button type="button" class="af-remove-field" :disabled="readonly || locked?.includes(row)" :aria-label="`Remove ${label} field ${index + 1}`" title="Remove field" @click="remove(index)">×</button>
     </div>
   </div>
 </template>

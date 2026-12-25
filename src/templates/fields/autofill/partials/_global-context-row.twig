@@ -13,7 +13,7 @@
         <div class="context-row-grid">
             <div class="field context-field-col">
                 <div class="heading">
-                    <label>
+                    <label for="contextRows-{{ contextRowId }}-field">
                         Context Field
                         {% include 'autofill/fields/autofill/partials/_help-tip.twig' with {
                             tooltipHtml: 'A read-only field whose current value is included as context for AI. It is not directly updated by this context row. <a href="' ~ supportedFieldsDocsUrl ~ '" target="_blank" rel="noopener">See supported fields</a>.',
@@ -23,7 +23,7 @@
                 </div>
                 <div class="input ltr">
                     <div class="select target-field-select-wrap">
-                        <select class="js-global-context-select" name="contextRows[{{ contextRowId }}][fieldUid]">
+                        <select id="contextRows-{{ contextRowId }}-field" class="js-global-context-select" name="contextRows[{{ contextRowId }}][fieldUid]">
                             {% for option in supportedFieldOptions %}
                                 <option
                                     value="{{ option.value }}"
@@ -40,7 +40,7 @@
 
             <div class="field context-prompt-col">
                 <div class="heading">
-                    <label>
+                    <label for="contextRows-{{ contextRowId }}-prompt">
                         Context Prompt (Optional)
                         {% include 'autofill/fields/autofill/partials/_help-tip.twig' with {
                             tooltipHtml: 'Optional note explaining how AI should interpret this context field, for example, "use as source of truth." <a href="' ~ globalContextDocsUrl ~ '" target="_blank" rel="noopener">Learn more</a>.',
@@ -50,6 +50,7 @@
                 </div>
                 <div class="input ltr">
                     <textarea
+                        id="contextRows-{{ contextRowId }}-prompt"
                         class="text fullwidth"
                         rows="2"
                         name="contextRows[{{ contextRowId }}][prompt]"
@@ -64,13 +65,13 @@
             <div class="autofill-advanced-body">
                 <div class="field lights-row">
                     <div class="heading">
-                        <label>
+                        <span class="autofill-group-heading">
                             Behavior
                             {% include 'autofill/fields/autofill/partials/_help-tip.twig' with {
                                 tooltipHtml: 'Context-row behavior controls whether this row participates in prompt building. <a href="' ~ globalContextDocsUrl ~ '" target="_blank" rel="noopener">Learn more</a>.',
                                 tooltipText: 'Context-row behavior controls whether this row participates in prompt building. Learn more in the global context docs.'
                             } only %}
-                        </label>
+                        </span>
                     </div>
                     <div class="input ltr autofill-row-toggles">
                         <label class="checkbox-label">

@@ -99,7 +99,7 @@
         statusMessage(root, allUnchanged ? 'Suggestions already match the saved fields.' : suggestions.length ? 'No changes were applied.' : 'No suggestions were returned.');
     };
 
-    // In-entry fields keep one persistent live region; the visible status line is not announced itself.
+    // Each launcher keeps one persistent live region; the visible status lines are not announced themselves.
     // Repeat only when asked: run polling re-renders the same state every few seconds.
     const announce = (root, message, repeat = true) => {
         const live = root?.querySelector?.('[data-autofill-live]');
@@ -114,7 +114,7 @@
         live.textContent = text;
     };
 
-    const statusMessage = (root, message, tone = '') => {
+    const showStatus = (root, message, tone = '') => {
         const node = root.querySelector('[data-autofill-run-status]');
         if (node instanceof HTMLElement) {
             node.textContent = message;
@@ -122,9 +122,12 @@
             node.classList.toggle('is-error', !!message && tone === 'error');
         }
         else if (message) window.alert(message);
-        if (message) announce(root, message);
         const compact = root.querySelector('[data-autofill-sidebar-state]');
         if (compact instanceof HTMLElement) { compact.textContent = message; compact.title = message; compact.hidden = !message; }
+    };
+    const statusMessage = (root, message, tone = '') => {
+        showStatus(root, message, tone);
+        if (message) announce(root, message);
     };
 
     const saveFirst = async (root, config, mode, request, reviewModal) => {
@@ -284,14 +287,13 @@
         const statusLine = root.querySelector('[data-autofill-run-status]');
         const workflowName = String(config.workflowName || 'Autofill workflow');
         const originalButtonLabel = isRow ? mainLabel.textContent.trim() : generateButton.textContent;
-        // Busy row buttons stay focusable: aria-disabled plus ignored clicks, not the disabled attribute.
+        // Busy buttons stay focusable: aria-disabled plus ignored clicks, not the disabled attribute.
         const setMainDisabled = (disabled) => {
-            if (!isRow) { generateButton.disabled = disabled; return; }
             generateButton.disabled = false;
             if (disabled) generateButton.setAttribute('aria-disabled', 'true');
             else generateButton.removeAttribute('aria-disabled');
         };
-        const mainDisabled = () => isRow ? generateButton.getAttribute('aria-disabled') === 'true' : generateButton.disabled;
+        const mainDisabled = () => generateButton.getAttribute('aria-disabled') === 'true';
         const setMainLook = (look, label, accessibleName, badge = 0) => {
             generateButton.dataset.autofillLook = look;
             generateButton.classList.toggle('submit', look === 'start' || look === 'retry');
@@ -416,7 +418,7 @@
             if (cancel) cancel.hidden = !run?.canCancel;
             // Round the main button's right edge unless the refresh segment is attached to it.
             if (isRow) generateButton.classList.toggle('btngroup-btn-last', !regenerate || regenerate.hidden);
-            if (isRow && focused instanceof HTMLElement && [regenerate, cancel].some(button => button?.hidden && button.contains(focused))) {
+            if (focused instanceof HTMLElement && [regenerate, cancel].some(button => button?.hidden && button.contains(focused))) {
                 generateButton.focus();
             }
             const pendingCount = (run?.suggestions || []).filter(item => item.state === 'pending' && item.canApply !== false).length;
@@ -435,8 +437,8 @@
                 }
             }
             if (waiting) {
-                if (isRow) announceState(run.status === 'queued' ? 'Waiting for the Craft queue' : 'Generating results');
-                else statusMessage(root, run.status === 'queued' ? 'Waiting for the Craft queue…' : 'Generating results…');
+                if (!isRow) showStatus(root, run.status === 'queued' ? 'Waiting for the Craft queue…' : 'Generating results…');
+                announceState(run.status === 'queued' ? 'Waiting for the Craft queue' : 'Generating results');
             }
             if (!run) return;
             const applied = (run.suggestions || []).filter(item => item.state === 'applied').length;
@@ -466,23 +468,25 @@
 
             if (run.status === 'ready') {
                 const appliedMessage = applied ? `${applied} field(s) applied.` : '';
-                if (isRow) announceState([`${plural(pendingCount, 'field', 'fields')} ready to review`, applied ? `${plural(applied, 'field', 'fields')} applied` : ''].filter(Boolean).join(', '));
-                else statusMessage(root, config.sidebar ? appliedMessage : [appliedMessage, 'Results are ready to review.'].filter(Boolean).join(' '));
+                if (!isRow) showStatus(root, config.sidebar ? appliedMessage : [appliedMessage, 'Results are ready to review.'].filter(Boolean).join(' '));
+                announceState([`${plural(pendingCount, 'field', 'fields')} ready to review`, applied ? `${plural(applied, 'field', 'fields')} applied` : ''].filter(Boolean).join(', '));
                 if (openReview) showRunReview(run);
                 else if (notify) window.Craft?.cp?.displayNotice('Autofill results are ready to review.');
             } else if (run.status === 'completed') {
                 const allUnchanged = run.suggestions?.length && run.suggestions.every(item => item.state === 'unchanged');
                 const completion = allUnchanged ? 'Suggestions already match the saved fields.' : 'Autofill complete.';
-                if (isRow) {
-                    const note = applied ? plural(applied, 'field applied', 'fields applied') : completion;
-                    showRunNote(note, applied > 0);
-                    announceState(note);
-                } else statusMessage(root, applied ? `${applied} field(s) applied.` : completion);
+                const note = applied ? plural(applied, 'field applied', 'fields applied') : completion;
+                if (isRow) showRunNote(note, applied > 0);
+                else showStatus(root, applied ? `${applied} field(s) applied.` : completion);
+                announceState(note);
                 if (notify) window.Craft?.cp?.displayNotice(applied ? 'Autofill fields were applied.' : completion);
                 if (openReview) consumeReviewLink(run);
             } else if (run.status === 'failed') {
                 if (isRow) showFailure(run.error);
-                else statusMessage(root, run.error || 'Autofill failed.');
+                else {
+                    showStatus(root, run.error || 'Autofill failed.', 'error');
+                    announceState(run.error ? `Autofill failed. ${run.error}` : 'Autofill failed.');
+                }
             }
             if (waiting) scheduleStatusCheck(run);
         };
@@ -578,7 +582,7 @@
         });
 
         generateButton.addEventListener('click', () => {
-            if (isRow && mainDisabled()) return;
+            if (mainDisabled()) return;
             if (runIsWaiting(currentRun)) return checkRunStatus(currentRun);
             if (config.sidebar && isTestMode && currentRun?.status !== 'ready') setSidebarOpen(true);
             return lockButton(generateButton, () => currentRun?.status === 'ready' ? root._autofillStart({}) : saveFirst(

@@ -1,5 +1,16 @@
 # Release Notes for Autofill
 
+## Unreleased
+
+### Fixed
+
+- Help tips in the plugin and field settings now close with Esc, are announced as buttons, and have a larger click target.
+- Run buttons in the entry sidebar keep keyboard focus while a run is in progress, and screen readers hear each run state once.
+- Help tips in the workflow editor stay open until both the pointer and keyboard focus have left them.
+- Removing a field in the workflow editor, or choosing a workflow in Bulk Autofill, no longer loses keyboard focus.
+- Improved text contrast, focus outlines and field labels in the control panel to meet WCAG 2.2 AA.
+- Outputs that are turned off are now marked “Disabled” in the workflow editor.
+
 ## 2.6.0 - 2026-12-20
 
 ### Added

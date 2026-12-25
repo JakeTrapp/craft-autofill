@@ -1,13 +1,11 @@
-{% set tooltipLabel = tooltipText ?? (tooltipHtml ?? '')|striptags %}
+{# Same behaviour as HelpTip.vue: opens on hover and focus, and Esc closes it. #}
+{% set tooltipId = 'autofill-help-' ~ random(2147483647) %}
 
-<span
-    class="autofill-help-tip"
-    tabindex="0"
-    role="note"
-    aria-label="{{ tooltipLabel }}"
->
-    <span class="autofill-help-tip__icon" aria-hidden="true">?</span>
-    <span class="autofill-help-tip__bubble">
+<span class="autofill-help-tip" data-autofill-help-tip>
+    <button type="button" class="autofill-help-tip__trigger" aria-label="{{ 'More information'|t('autofill') }}" aria-describedby="{{ tooltipId }}">
+        <span class="autofill-help-tip__icon" aria-hidden="true">?</span>
+    </button>
+    <span class="autofill-help-tip__bubble" id="{{ tooltipId }}" role="tooltip">
         {% if tooltipHtml is defined %}
             {{ tooltipHtml|raw }}
         {% else %}
@@ -15,3 +13,28 @@
         {% endif %}
     </span>
 </span>
+
+{% js %}
+(() => {
+    if (window.autofillHelpTips) return;
+    window.autofillHelpTips = true;
+    const tipFor = (node) => node instanceof Element ? node.closest('[data-autofill-help-tip]') : null;
+    // Capture, so Esc closes the tip before a slideout or modal sees it.
+    document.addEventListener('keydown', (event) => {
+        if (event.key !== 'Escape') return;
+        const open = document.querySelectorAll('[data-autofill-help-tip]:is(:hover, :focus-within):not(.is-dismissed)');
+        if (!open.length) return;
+        event.stopPropagation();
+        open.forEach((tip) => {
+            // The link inside the bubble is about to be hidden, so keep focus on the button.
+            if (tip.querySelector('.autofill-help-tip__bubble').contains(document.activeElement)) tip.querySelector('button').focus();
+            tip.classList.add('is-dismissed');
+        });
+    }, true);
+    // A dismissed tip can open again once the pointer or focus has left it.
+    ['mouseout', 'focusout'].forEach((type) => document.addEventListener(type, (event) => {
+        const tip = tipFor(event.target);
+        if (tip && !tip.contains(event.relatedTarget)) tip.classList.remove('is-dismissed');
+    }));
+})();
+{% endjs %}

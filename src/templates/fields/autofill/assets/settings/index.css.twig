@@ -139,13 +139,22 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 16px;
-    height: 16px;
-    border-radius: 999px;
-    margin-left: 6px;
+    margin: -4px 0 -4px 2px;
     vertical-align: middle;
+}
+
+/* 24px target around the 16px icon. */
+.autofill-help-tip__trigger {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
     cursor: help;
-    outline: none;
 }
 
 .autofill-help-tip__icon {
@@ -155,7 +164,7 @@
     width: 16px;
     height: 16px;
     border-radius: 999px;
-    border: 1px solid var(--gray-400);
+    border: 1px solid var(--gray-500);
     color: var(--gray-700);
     font-size: 11px;
     font-weight: 700;
@@ -185,14 +194,20 @@
     transition: opacity 120ms ease, visibility 120ms ease;
 }
 
+/* Bridges the gap so the pointer can move from the icon into the bubble. */
+.autofill-help-tip__bubble::before {
+    content: '';
+    position: absolute;
+    inset: -9px 0 auto;
+    height: 9px;
+}
+
 .autofill-help-tip__bubble a {
     color: var(--link-color);
     text-decoration: underline;
 }
 
-.autofill-help-tip:hover .autofill-help-tip__bubble,
-.autofill-help-tip:focus .autofill-help-tip__bubble,
-.autofill-help-tip:focus-within .autofill-help-tip__bubble {
+.autofill-help-tip:is(:hover, :focus-within):not(.is-dismissed) .autofill-help-tip__bubble {
     opacity: 1;
     visibility: visible;
 }
@@ -288,4 +303,8 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.autofill-group-heading {
+    font-weight: 600;
 }
