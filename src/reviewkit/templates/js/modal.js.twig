@@ -21,7 +21,6 @@
         let unchangedCount = 0;
         let isLoading = false;
         let wantsOpen = false;
-        let correctionMade = false;
         let spotlightAnchor = null;
         let spotlightFrame = null;
         // Side by side expands the dialog to the full screen and shows the current and suggested values in columns.
@@ -114,15 +113,77 @@
 
         if (modalState.modal instanceof HTMLElement) {
             modalState.modal.addEventListener('pk-hide', (event) => {
-                if (isLoading) event.preventDefault();
+                if (isLoading || decision) event.preventDefault();
             });
             modalState.modal.addEventListener('pk-open-change', (event) => {
-                if (event.detail?.open === false && wantsOpen && !isLoading) {
+                if (event.detail?.open === false && wantsOpen && !isLoading && !decision) {
                     wantsOpen = false;
                     finishReview();
                 }
             });
         }
+
+        // The review session. Each suggestion opened gets one editor, kept until the review ends, so an edit lasts
+        // whatever the dialog does next. The host's suggestions only change once a value is accepted.
+        const drafts = new Map(); // suggestion -> { parked, initial, corrected }
+        let shown = null; // the suggestion whose editor is in the dialog; the others wait in their draft's `parked`
+        let decision = null; // the save in progress, if any
+
+        const readDraft = (suggestion) => runtime.readReviewEditorValue({
+            suggestion,
+            container: suggestion === shown ? modalState.editor : drafts.get(suggestion).parked,
+        });
+        const isEdited = (suggestion) => drafts.has(suggestion)
+            && JSON.stringify(readDraft(suggestion)) !== drafts.get(suggestion).initial;
+
+        const showDraft = (suggestion) => {
+            if (shown === suggestion) return;
+            drafts.get(shown)?.parked.replaceChildren(...modalState.editor.childNodes);
+            shown = suggestion;
+            const draft = drafts.get(suggestion);
+            if (draft) {
+                modalState.editor.replaceChildren(...draft.parked.childNodes);
+                return;
+            }
+            runtime.renderReviewEditor({ suggestion, container: modalState.editor });
+            drafts.set(suggestion, {
+                parked: document.createElement('div'),
+                initial: JSON.stringify(readDraft(suggestion)),
+                corrected: false,
+            });
+        };
+
+        const dropDraft = (suggestion) => {
+            drafts.delete(suggestion);
+            if (shown === suggestion) shown = null;
+        };
+
+        const setDecision = (next) => {
+            decision = next;
+            // What's typed during a save wouldn't be in it.
+            if (modalState.body instanceof HTMLElement) modalState.body.inert = Boolean(next);
+        };
+
+        const resetSession = () => {
+            drafts.clear();
+            shown = null;
+            setDecision(null);
+        };
+
+        // Runs one save at a time. Resolves to true once it's saved, or false when it failed (its error is shown) or
+        // the host moved on to another review meanwhile.
+        const decide = async (save, failureMessage, loadingText = '') => {
+            const mine = {};
+            setDecision(mine);
+            if (loadingText) setLoadingState(true, loadingText);
+            let failure = null;
+            try { await save(); } catch (error) { failure = error || {}; }
+            if (decision !== mine) return false;
+            setDecision(null);
+            if (loadingText) setLoadingState(false);
+            if (failure) showDecisionError(failure.message || failureMessage);
+            return !failure;
+        };
 
         const setInspecting = (inspecting) => {
             modalState.modal?.classList.toggle('is-inspecting', inspecting);
@@ -148,6 +209,7 @@
         };
 
         const teardown = () => {
+            resetSession();
             sideBySide = false;
             modalState.modal?.classList.remove('rk-modal--side-by-side');
             updateSideBySideButton();
@@ -316,6 +378,7 @@
         };
 
         const showLoading = (message = loadingMessage) => {
+            resetSession();
             setLoadingState(true, message);
             if (modalState.summary instanceof HTMLElement) modalState.summary.hidden = true;
             show();
@@ -392,7 +455,6 @@
             setLoadingState(false);
             show();
             const current = suggestions[currentIndex];
-            correctionMade = false;
             const validationErrors = Array.isArray(current.validationErrors) ? current.validationErrors : [];
             const readonly = ['tablePreview', 'iconPreview', 'linkPreview'].includes(current?.reviewEditor?.type);
             const accept = modalState.modal.querySelector('[data-rk-accept]');
@@ -431,10 +493,8 @@
             }
             editorBlocked = readonly && validationErrors.length > 0;
             modalState.editor.hidden = editorBlocked;
-            runtime.renderReviewEditor({
-                suggestion: current,
-                container: modalState.editor,
-            });
+            showDraft(current);
+            if (drafts.get(current).corrected) allowCorrection();
             renderContext(current);
             focusMatchedField(current.matchedHandle, {
                 root: fieldRoot,
@@ -498,7 +558,7 @@
             runtime.renderMarkedSuggestion(modalState.marked, {
                 ...current.comparison,
                 type: markedType(current),
-                suggested: runtime.readReviewEditorValue({ suggestion: current, container: modalState.editor }),
+                suggested: readDraft(current),
             }, options);
             // The marked text is where you edit: click or select anywhere in it and type. Marks stay while you do.
             // Only when the marks read back as exactly the value (rich text with structure the marks can't draw,
@@ -513,7 +573,7 @@
             const reader = markedReader();
             if (!(reader instanceof HTMLElement) || typeof runtime.readMarkedValue !== 'function') return false;
             const type = markedType(current);
-            const value = runtime.readReviewEditorValue({ suggestion: current, container: modalState.editor });
+            const value = readDraft(current);
             return normalizedValue(runtime.readMarkedValue(reader, type), type) === normalizedValue(value, type);
         };
 
@@ -534,7 +594,7 @@
         const redrawMarks = () => {
             window.clearTimeout(redrawTimer);
             redrawTimer = null;
-            const current = suggestions[currentIndex];
+            const current = shown;
             const reader = markedReader();
             if (!current || !markable || !(reader instanceof HTMLElement) || composing) return;
             const selection = window.getSelection();
@@ -763,13 +823,13 @@
 
         const stopEditing = () => {
             if (!editing) return;
-            const current = suggestions[currentIndex];
+            const current = shown;
             if (current && markable) drawMarks(current);
             setEditing(false);
         };
 
         modalState.marked?.addEventListener('input', () => {
-            const current = suggestions[currentIndex];
+            const current = shown;
             if (!current || !markable) return;
             syncEditorFromMarks(current);
             window.clearTimeout(redrawTimer);
@@ -819,7 +879,7 @@
                 if (typeof runtime.clearFieldHighlight === 'function') runtime.clearFieldHighlight();
             }
             // Only the layout changes, so edits in progress are kept (and their marks redrawn).
-            const current = suggestions[currentIndex];
+            const current = shown;
             if (!current) return;
             renderContext(current);
             if (!sideBySide) {
@@ -828,9 +888,9 @@
         };
 
         const allowCorrection = () => {
-            const current = suggestions[currentIndex];
+            const current = shown;
             if (!current || ['tablePreview', 'iconPreview', 'linkPreview'].includes(current?.reviewEditor?.type) || !current.matchedHandle) return;
-            correctionMade = true;
+            drafts.get(current).corrected = true;
             const accept = modalState.modal.querySelector('[data-rk-accept]');
             if (accept) {
                 accept.disabled = false;
@@ -847,6 +907,7 @@
         };
 
         const setSuggestions = (nextSuggestions, { applied = 0, unchanged = 0 } = {}) => {
+            resetSession();
             setLoadingState(false);
             suggestions = Array.isArray(nextSuggestions) ? nextSuggestions : [];
             currentIndex = 0;
@@ -871,7 +932,7 @@
                 return;
             }
 
-            if (isLoading) {
+            if (isLoading || decision) {
                 return;
             }
 
@@ -921,14 +982,11 @@
             if (ownControl('[data-rk-reject]')) {
                 const current = suggestions[currentIndex];
                 if (!current) return;
-                try {
-                    if (rejectSuggestion) await rejectSuggestion(current);
-                    suggestions.splice(currentIndex, 1);
-                    if (!suggestions.length) finishReview({ reloadPage: true, completed: true });
-                    else { currentIndex = Math.min(currentIndex, suggestions.length - 1); renderCurrent(); }
-                } catch (error) {
-                    showDecisionError(error.message || 'Could not reject this result.');
-                }
+                if (!await decide(() => rejectSuggestion?.(current), 'Could not reject this result.')) return;
+                dropDraft(current);
+                suggestions.splice(currentIndex, 1);
+                if (!suggestions.length) finishReview({ reloadPage: true, completed: true });
+                else { currentIndex = Math.min(currentIndex, suggestions.length - 1); renderCurrent(); }
                 return;
             }
 
@@ -938,28 +996,17 @@
                 }
                 const current = suggestions[currentIndex];
                 const editorType = String(current?.reviewEditor?.type || '').trim();
-                if (current.validationErrors?.length && (!correctionMade || ['tablePreview', 'iconPreview', 'linkPreview'].includes(editorType))) return;
-                if (editorType !== 'tablePreview') {
-                    current.value = runtime.readReviewEditorValue({
-                        suggestion: current,
-                        container: modalState.editor,
-                    });
-                }
+                if (current.validationErrors?.length && (!drafts.get(current).corrected || ['tablePreview', 'iconPreview', 'linkPreview'].includes(editorType))) return;
+                const value = editorType === 'tablePreview' ? current.value : readDraft(current);
                 if (current.matchedHandle) {
-                    try {
-                        await applySuggestion({
-                            ...current,
-                            value: current.value,
-                        });
-                        if (current.state !== 'applied') {
-                            current.state = 'applied';
-                            appliedCount++;
-                        }
-                    } catch (error) {
-                        showDecisionError(error.message || 'Suggestion could not be applied to the matched field.');
-                        return;
+                    if (!await decide(() => applySuggestion({ ...current, value }), 'Suggestion could not be applied to the matched field.')) return;
+                    if (current.state !== 'applied') {
+                        current.state = 'applied';
+                        appliedCount++;
                     }
                 }
+                current.value = value;
+                dropDraft(current);
                 if (currentIndex < suggestions.length - 1) {
                     currentIndex += 1;
                     renderCurrent();
@@ -971,14 +1018,11 @@
 
             if (ownControl('[data-rk-accept-all]')) {
                 if (!suggestions.length || typeof acceptAll !== 'function') return;
-                setLoadingState(true, 'Saving…');
-                try {
-                    await acceptAll(suggestions.filter((item) => item.state !== 'applied'));
-                } catch (error) {
-                    setLoadingState(false);
-                    showDecisionError(error.message || 'The suggestions could not be applied.');
-                    return;
-                }
+                // Values nobody edited go out as they came in. An applied suggestion only goes again if it was edited since.
+                const items = suggestions
+                    .filter((item) => item.state !== 'applied' || isEdited(item))
+                    .map((item) => (isEdited(item) ? { ...item, value: readDraft(item) } : item));
+                if (!await decide(() => acceptAll(items), 'The suggestions could not be applied.', 'Saving…')) return;
                 finishReview({ reloadPage: true, completed: true });
                 return;
             }

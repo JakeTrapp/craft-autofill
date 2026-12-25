@@ -229,7 +229,7 @@ test('review scenarios are edited in place with real controls', async ({ page })
   const marked = modal.locator('[data-rk-marked]');
   const editor = modal.locator('[data-rk-editor]');
   const edits: Record<string, () => Promise<void>> = {
-    'Scenario headline': async () => { await marked.click(); await page.keyboard.press('End'); await page.keyboard.type(' (4 mi)'); },
+    'Scenario headline': async () => { await marked.click(); await page.keyboard.press('Control+End'); await page.keyboard.type(' (4 mi)'); },
     'Scenario subtitle': async () => { await marked.click(); await page.keyboard.press('End'); await page.keyboard.type(' Bring water.'); },
     'Scenario body': async () => { await marked.locator('[data-rk-reader]').click({ position: { x: 20, y: 14 } }); await page.keyboard.press('Home'); await page.keyboard.type('Updated: '); },
     'Scenario featured': async () => {
@@ -267,18 +267,17 @@ test('review scenarios are edited in place with real controls', async ({ page })
     }
     for (let index = names.length - 1; index > 0; index--) await modal.locator('[data-rk-prev]').click();
   }
+  // Both views at both sizes edited the headline, and moving through the review kept all four edits.
   // Accept applies the whole field, edit included and marks left out, and finishes the run for later tests.
   await page.setViewportSize({ width: 1280, height: 900 });
   await expect(modal.locator('[data-rk-field]')).toContainText('Scenario headline');
-  await edits['Scenario headline']();
-  await modal.locator('[data-rk-field]').click();
   const reload = page.waitForEvent('framenavigated', { predicate: frame => frame === page.mainFrame() });
   for (let index = 0; index < names.length; index++) {
     await modal.locator('[data-rk-accept]').click();
     if (index < names.length - 1) await expect(modal.locator('[data-rk-status]')).toHaveText(`${index + 2} of ${names.length}`);
   }
   await reload;
-  await expect(page.getByLabel('Scenario headline', { exact: true })).toHaveValue('Ridge Trail Loop via the North Saddle (4 mi)');
+  await expect(page.getByLabel('Scenario headline', { exact: true })).toHaveValue('Ridge Trail Loop via the North Saddle' + ' (4 mi)'.repeat(4));
 });
 
 async function expectCurrentReview(modal: import('@playwright/test').Locator, field: { name: string }, index: number, total: number) {
