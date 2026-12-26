@@ -12,7 +12,7 @@ use craft\elements\Entry;
 use craft\fields\Country;
 use RuntimeException;
 
-class CountryFieldAdapter implements FieldAdapterInterface
+class CountryFieldAdapter extends AbstractFieldAdapter
 {
     /**
      * @var array<string, string>|null

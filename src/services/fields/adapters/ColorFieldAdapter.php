@@ -11,7 +11,7 @@ use craft\fields\Color;
 use craft\validators\ColorValidator;
 use RuntimeException;
 
-class ColorFieldAdapter implements FieldAdapterInterface
+class ColorFieldAdapter extends AbstractFieldAdapter
 {
     public function getKey(): string
     {

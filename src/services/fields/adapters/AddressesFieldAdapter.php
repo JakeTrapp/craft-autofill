@@ -7,11 +7,13 @@ namespace jtdev\craftautofill\services\fields\adapters;
 use Craft;
 use craft\base\ElementInterface;
 use craft\base\FieldInterface;
+use craft\elements\db\ElementQueryInterface;
 use craft\elements\Entry;
 use craft\fields\Addresses;
+use jtdev\craftautofill\reviewkit\comparison\ComparisonBuilder;
 use RuntimeException;
 
-class AddressesFieldAdapter implements FieldAdapterInterface
+class AddressesFieldAdapter extends AbstractFieldAdapter
 {
     private const ADDRESS_KEYS = [
         'title',
@@ -186,6 +188,48 @@ class AddressesFieldAdapter implements FieldAdapterInterface
         }
 
         return $normalized;
+    }
+
+    protected function describeFieldReview(FieldInterface $field, mixed $value, array $contract): array
+    {
+        if (!$this->usesBuiltInKey('addresses')) return parent::describeFieldReview($field, $value, $contract);
+
+        return ['type' => 'addresses', 'source' => 'adapter:addresses'];
+    }
+
+    /**
+     * One line per address. Normalizing address edits can create nested drafts, so the suggestion isn't applied to a
+     * copy.
+     *
+     * @return array<string, mixed>
+     */
+    public static function compareRows(FieldInterface $field, ElementInterface $element, mixed $rows, ComparisonBuilder $builder): array
+    {
+        $saved = $element->getFieldValue($field->handle);
+        $current = $saved instanceof ElementQueryInterface ? (clone $saved)->status(null)->all() : [];
+        return $builder->addresses($current, is_array($rows) ? $rows : []);
+    }
+
+    /**
+     * Compares the assignment itself, because reading it back on a draft can create nested drafts. Only edits that
+     * keep the same existing IDs and order can match.
+     */
+    public static function rowsMatch(mixed $before, mixed $assignment): bool
+    {
+        if (!is_array($before) || !is_array($assignment) || array_keys($before) !== array_keys($assignment)) {
+            return false;
+        }
+        foreach ($assignment as $id => $patch) {
+            if (!is_int($id)) {
+                return false;
+            }
+            foreach ($patch as $key => $item) {
+                if (($before[$id][$key] ?? null) !== $item) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     public function applySuggestionToEntry(FieldInterface $field, ElementInterface $entry, mixed $value): mixed

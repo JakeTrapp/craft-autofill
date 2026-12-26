@@ -10,7 +10,7 @@ use craft\elements\Entry;
 use craft\fields\PlainText;
 use RuntimeException;
 
-class PlainTextFieldAdapter implements FieldAdapterInterface
+class PlainTextFieldAdapter extends AbstractFieldAdapter
 {
     public function getKey(): string
     {

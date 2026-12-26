@@ -10,7 +10,7 @@ use craft\elements\Entry;
 use craft\fields\RadioButtons;
 use RuntimeException;
 
-class RadioButtonsFieldAdapter implements FieldAdapterInterface
+class RadioButtonsFieldAdapter extends AbstractFieldAdapter
 {
     public function getKey(): string
     {
@@ -114,6 +114,13 @@ class RadioButtonsFieldAdapter implements FieldAdapterInterface
             $value,
             OptionFieldValueHelper::normalizedOptionsFromBaseField($field),
         );
+    }
+
+    protected function optionEditorType(string $selectionMode): string
+    {
+        if (!$this->usesBuiltInKey('radioButtons')) return parent::optionEditorType($selectionMode);
+
+        return 'radioButtons';
     }
 
     public function applySuggestionToEntry(FieldInterface $field, ElementInterface $entry, mixed $value): mixed

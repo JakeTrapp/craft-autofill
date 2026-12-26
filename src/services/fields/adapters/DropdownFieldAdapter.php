@@ -10,7 +10,7 @@ use craft\elements\Entry;
 use craft\fields\Dropdown;
 use RuntimeException;
 
-class DropdownFieldAdapter implements FieldAdapterInterface
+class DropdownFieldAdapter extends AbstractFieldAdapter
 {
     public function getKey(): string
     {

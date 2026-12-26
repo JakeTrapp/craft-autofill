@@ -8,17 +8,16 @@ use Craft;
 use craft\base\Component;
 use craft\base\ElementInterface;
 use craft\base\FieldInterface;
-use craft\fields\BaseRelationField;
-use craft\fields\Table as TableField;
-use craft\helpers\Cp;
 use craft\helpers\Json;
 use jtdev\craftautofill\AutofillPlugin;
+use jtdev\craftautofill\helpers\BooleanValue;
 use jtdev\craftautofill\models\Workflow;
 use jtdev\craftautofill\models\ai\AiGenerationRequest;
 use jtdev\craftautofill\models\ai\AiGenerationResult;
+use jtdev\craftautofill\services\fields\adapters\AbstractFieldAdapter;
 use jtdev\craftautofill\services\fields\adapters\AbstractRelatedElementsFieldAdapter;
+use jtdev\craftautofill\services\fields\adapters\ContractReviewEditor;
 use jtdev\craftautofill\services\fields\adapters\DateFieldAdapter;
-use jtdev\craftautofill\services\fields\adapters\SeomaticFieldAdapter;
 use Throwable;
 use yii\base\InvalidArgumentException;
 
@@ -145,7 +144,6 @@ class AiResponseNormalizer extends Component
         $suggestions = [];
         $droppedRelatedTitles = [];
         $targetFieldMap = $this->buildTargetFieldMap($config);
-        $orderedTargetFields = $this->buildOrderedTargetFields($config);
 
         foreach ($parsed as $index => $item) {
             if (!is_array($item)) {
@@ -164,11 +162,12 @@ class AiResponseNormalizer extends Component
             $displayFieldName = trim((string)($match['name'] ?? $fieldName));
             $targetFieldUid = (string)($match['targetFieldUid'] ?? '');
             $fieldContract = is_array($match['fieldContract'] ?? null) ? $match['fieldContract'] : [];
-            $adapterKey = (string)($match['adapterKey'] ?? '');
-            $relatedConfig = is_array($match['related'] ?? null) ? $match['related'] : [];
+            $field = $this->getCustomField($definition, $targetFieldUid);
+            $adapter = $this->adapterFor($field);
+            $row = is_array($match['row'] ?? null) ? $match['row'] : [];
             $currentValue = $match['currentValue'] ?? null;
             $hasCurrentValue = $config['hasCurrentValueByUid'][$targetFieldUid] ?? false;
-            $overrideCurrentValue = $this->asBool($match['overrideCurrentValue'] ?? true);
+            $overrideCurrentValue = BooleanValue::parse($match['overrideCurrentValue'] ?? true, true);
             if ($fromModel && !$overrideCurrentValue && $hasCurrentValue) {
                 continue;
             }
@@ -184,8 +183,13 @@ class AiResponseNormalizer extends Component
                 $validationErrors[] = 'Suggestion field could not be matched to a configured field.';
             }
 
-            if ($fromModel && $validationErrors === [] && in_array($adapterKey, ['categories', 'tags', 'entries'], true)) {
-                $pruned = $this->pruneRelatedTitles($definition, $targetFieldUid, $rawValue);
+            if ($fromModel && $validationErrors === [] && $field !== null) {
+                try {
+                    $pruned = $adapter?->pruneUnavailableTitles($field, $rawValue);
+                } catch (Throwable) {
+                    // Fall back to strict validation when choices could not be looked up.
+                    $pruned = null;
+                }
                 if ($pruned !== null) {
                     $droppedRelatedTitles[] = [
                         'fieldName' => $displayFieldName,
@@ -199,25 +203,16 @@ class AiResponseNormalizer extends Component
                 }
             }
 
-            $value = $this->normalizeSuggestionValue($definition, $targetFieldUid, $rawValue, $fieldContract);
-            $value = $this->forceCurrentRelatedValues($definition, $targetFieldUid, $value, $currentValue, $relatedConfig, $adapterKey);
-            $validationErrors = array_merge(
-                $validationErrors,
-                $this->validateSuggestionValue($definition, $targetFieldUid, $rawValue, $value, $fieldContract)
-            );
-            if ($hasRawValue && $hasCurrentValue && $this->isEmptySuggestion($rawValue, $value, $adapterKey)) {
-                $validationErrors[] = 'An empty suggestion cannot erase existing content.';
+            if ($match === null) {
+                $value = $this->normalizeUnmatchedSuggestionValue($rawValue);
+                $valueErrors = $this->validateByContract($rawValue, $value, []);
+            } else {
+                [$value, $valueErrors] = $this->checkValue($field, $rawValue, $row, $fieldContract, $currentValue, $hasRawValue && $hasCurrentValue);
             }
-            [$displayValue, $displayValueIsLabel] = $this->resolveDisplayValue($value, $fieldContract);
-            $reviewEditor = $this->buildReviewEditorPayload(
-                $definition,
-                $targetFieldUid,
-                $value,
-                $fieldContract,
-                $displayValue,
-                $displayValueIsLabel,
-                $adapterKey,
-            );
+            $validationErrors = array_merge($validationErrors, $valueErrors);
+            $reviewEditor = $field !== null && $adapter !== null
+                ? $adapter->describeReview($field, $value, $fieldContract)
+                : ContractReviewEditor::describe($fieldContract, $value) ?? ContractReviewEditor::textarea();
 
             $suggestions[] = [
                 'fieldName' => $fieldName,
@@ -229,7 +224,7 @@ class AiResponseNormalizer extends Component
                 'valueIsNull' => $valueIsNull,
                 'targetFieldUid' => $targetFieldUid,
                 'matchedHandle' => (string)($match['handle'] ?? ''),
-                'requiresApproval' => $this->asBool($match['requiresApproval'] ?? true),
+                'requiresApproval' => BooleanValue::parse($match['requiresApproval'] ?? true, true),
                 'overrideCurrentValue' => $overrideCurrentValue,
                 'hasCurrentValue' => $hasCurrentValue,
                 'validationErrors' => array_values(array_unique($validationErrors)),
@@ -244,19 +239,47 @@ class AiResponseNormalizer extends Component
         ]);
     }
 
-    private function pruneRelatedTitles(Workflow $definition, string $uid, mixed $value): ?array
+    /**
+     * Normalizes and validates one value for a configured output, for generated responses and saves alike.
+     *
+     * @param FieldInterface|null $field Null for native properties, which follow their contract instead of an adapter.
+     * @param array<string, mixed> $row The output's workflow row.
+     * @return array{mixed, string[]} The normalized value, and why it can't be saved.
+     */
+    public function checkValue(
+        ?FieldInterface $field,
+        mixed $rawValue,
+        array $row,
+        array $contract,
+        mixed $currentValue,
+        bool $hasCurrentValue,
+    ): array {
+        $adapter = $this->adapterFor($field);
+        if ($field !== null && $adapter !== null) {
+            try {
+                $value = $adapter->normalizeForOutput($field, $rawValue, $row, $currentValue);
+            } catch (Throwable) {
+                $value = '';
+            }
+            try {
+                $errors = $adapter->validationErrors($field, $rawValue, $value);
+            } catch (Throwable) {
+                $errors = ['Suggestion value is not valid for this field type.'];
+            }
+        } else {
+            $value = $this->normalizeByContract($rawValue, $contract);
+            $errors = $this->validateByContract($rawValue, $value, $contract);
+        }
+
+        if ($hasCurrentValue && ($this->isEmptySuggestion($rawValue, $value) || $adapter?->isEmptySuggestion($value))) {
+            $errors[] = 'An empty suggestion cannot erase existing content.';
+        }
+        return [$value, $errors];
+    }
+
+    private function adapterFor(?FieldInterface $field): ?AbstractFieldAdapter
     {
-        $field = $this->getCustomField($definition, $uid);
-        if (!$field instanceof FieldInterface) {
-            return null;
-        }
-        $adapter = AutofillPlugin::getInstance()->getFieldAdapterService()->getAdapterForField($field);
-        try {
-            return $adapter instanceof AbstractRelatedElementsFieldAdapter ? $adapter->pruneUnavailableTitles($field, $value) : null;
-        } catch (Throwable) {
-            // Fall back to strict validation when choices could not be looked up.
-            return null;
-        }
+        return $field === null ? null : AutofillPlugin::getInstance()->getFieldAdapterService()->getBehaviorForField($field);
     }
 
     private function extractText(array $rawResponse): ?string
@@ -295,7 +318,7 @@ class AiResponseNormalizer extends Component
         return null;
     }
 
-    private function isEmptySuggestion(mixed $raw, mixed $normalized, string $adapter): bool
+    private function isEmptySuggestion(mixed $raw, mixed $normalized): bool
     {
         if ($raw === null || $raw === [] || (is_string($raw) && trim($raw) === '')) return true;
         if (is_array($normalized)) {
@@ -304,7 +327,7 @@ class AiResponseNormalizer extends Component
                 if (array_key_exists($key, $normalized) && $normalized[$key] === []) return true;
             }
         }
-        return $adapter === 'json' && is_string($normalized) && json_decode($normalized, true) === [];
+        return false;
     }
 
     private function extractConfidence(array $rawResponse): ?float
@@ -384,10 +407,9 @@ class AiResponseNormalizer extends Component
                 'handle' => $handle,
                 'requiresApproval' => $row['requiresApproval'] ?? true,
                 'overrideCurrentValue' => $row['overrideCurrentValue'] ?? true,
-                'related' => $row['related'] ?? [],
+                'row' => $row,
                 'currentValue' => $config['currentValueByUid'][$targetFieldUid] ?? null,
                 'fieldContract' => $config['fieldContractsByUid'][$targetFieldUid] ?? [],
-                'adapterKey' => (string)($config['fieldAdapterKeyByUid'][$targetFieldUid] ?? ''),
             ];
             foreach ([$name, $handle, $targetFieldUid] as $alias) {
                 $key = $this->normalizeName($alias);
@@ -403,43 +425,6 @@ class AiResponseNormalizer extends Component
     }
 
     /**
-     * @return array<int, array<string, mixed>>
-     */
-    private function buildOrderedTargetFields(array $config): array
-    {
-        $ordered = [];
-
-        foreach (($config['rows'] ?? []) as $row) {
-            if (!is_array($row) || ($row['enabled'] ?? true) === false) {
-                continue;
-            }
-
-            $targetFieldUid = (string)($row['targetFieldUid'] ?? '');
-            $name = (string)($config['fieldNameByUid'][$targetFieldUid] ?? $targetFieldUid);
-            $handle = (string)($config['fieldHandleByUid'][$targetFieldUid] ?? '');
-
-            if ($name === '' || $handle === '') {
-                continue;
-            }
-
-            $ordered[] = [
-                'targetFieldUid' => $targetFieldUid,
-                'name' => $name,
-                'handle' => $handle,
-                'requiresApproval' => $row['requiresApproval'] ?? true,
-                'overrideCurrentValue' => $row['overrideCurrentValue'] ?? true,
-                'related' => $row['related'] ?? [],
-                'currentValue' => $config['currentValueByUid'][$targetFieldUid] ?? null,
-                'fieldContract' => $config['fieldContractsByUid'][$targetFieldUid] ?? [],
-                'adapterKey' => (string)($config['fieldAdapterKeyByUid'][$targetFieldUid] ?? ''),
-                'matchedByOrder' => true,
-            ];
-        }
-
-        return $ordered;
-    }
-
-    /**
      * @param array<string, array<string, mixed>> $targetFieldMap
      * @return array<string, mixed>|null
      */
@@ -451,84 +436,6 @@ class AiResponseNormalizer extends Component
         }
 
         return null;
-    }
-
-    /**
-     * @param array<int, array<string, mixed>> $orderedTargetFields
-     * @return array<string, mixed>|null
-     */
-    private function resolveTargetFieldMatchByOrder(int $index, array $orderedTargetFields): ?array
-    {
-        return $orderedTargetFields[$index] ?? null;
-    }
-
-    private function normalizeSuggestionValue(Workflow $definition, string $fieldUid, mixed $value, array $fieldContract): mixed
-    {
-        if ($fieldUid === '') {
-            return $this->normalizeUnmatchedSuggestionValue($value);
-        }
-
-        $field = $this->getCustomField($definition, $fieldUid);
-        if ($field instanceof FieldInterface) {
-            $adapter = AutofillPlugin::getInstance()->getFieldAdapterService()->getAdapterForField($field);
-            if ($adapter !== null) {
-                try {
-                    if ($adapter instanceof SeomaticFieldAdapter) {
-                        return $adapter->normalizeSuggestion($field, $value, $fieldContract['sections'] ?? null);
-                    }
-                    return $adapter->normalizeSuggestion($field, $value);
-                } catch (Throwable) {
-                    return '';
-                }
-            }
-        }
-
-        return $this->normalizeByContract($value, $fieldContract);
-    }
-
-    private function forceCurrentRelatedValues(
-        Workflow $definition,
-        string $fieldUid,
-        mixed $normalizedValue,
-        mixed $currentValue,
-        array $relatedConfig,
-        string $adapterKey,
-    ): mixed {
-        if (
-            !in_array($adapterKey, ['categories', 'tags', 'entries'], true) ||
-            !$this->asBool($relatedConfig['forceUseCurrentValues'] ?? false, false) ||
-            !is_array($normalizedValue) ||
-            !is_array($currentValue)
-        ) {
-            return $normalizedValue;
-        }
-
-        $merged = [];
-        foreach (array_merge($currentValue, $normalizedValue) as $title) {
-            $trimmed = trim((string)$title);
-            if ($trimmed === '') {
-                continue;
-            }
-
-            $exists = false;
-            foreach ($merged as $existing) {
-                if (strcasecmp($existing, $trimmed) === 0) {
-                    $exists = true;
-                    break;
-                }
-            }
-
-            if (!$exists) {
-                $merged[] = $trimmed;
-            }
-        }
-
-        $field = $this->getCustomField($definition, $fieldUid);
-        if ($field instanceof BaseRelationField && is_numeric($field->maxRelations) && (int)$field->maxRelations > 0) {
-            return array_slice($merged, 0, (int)$field->maxRelations);
-        }
-
-        return $merged;
     }
 
     private function normalizeUnmatchedSuggestionValue(mixed $value): mixed
@@ -547,285 +454,6 @@ class AiResponseNormalizer extends Component
         }
 
         return is_scalar($value) ? trim((string)$value) : '';
-    }
-
-    /**
-     * @return string[]
-     */
-    private function validateSuggestionValue(Workflow $definition, string $fieldUid, mixed $rawValue, mixed $normalizedValue, array $fieldContract): array
-    {
-        $errors = [];
-        $field = $this->getCustomField($definition, $fieldUid);
-
-        if ($field instanceof FieldInterface) {
-            $adapter = AutofillPlugin::getInstance()->getFieldAdapterService()->getAdapterForField($field);
-            if ($adapter !== null) {
-                try {
-                    if ($adapter instanceof AbstractRelatedElementsFieldAdapter) {
-                        // Retained selections count toward the minimum after merging.
-                        return $adapter->suggestionValidationErrors($field, $rawValue, checkMinimum: false)
-                            ?: $adapter->suggestionValidationErrors($field, $normalizedValue);
-                    }
-                    if (!$adapter->validateSuggestion($field, $rawValue) || !$adapter->validateSuggestion($field, $normalizedValue)) {
-                        $errors[] = 'Suggestion value is not valid for this field type.';
-                    }
-                } catch (Throwable) {
-                    $errors[] = 'Suggestion value is not valid for this field type.';
-                }
-            }
-        }
-
-        return $field instanceof FieldInterface ? $errors : array_merge($errors, $this->validateByContract($rawValue, $normalizedValue, $fieldContract));
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function buildReviewEditorPayload(
-        Workflow $definition,
-        string $fieldUid,
-        mixed $normalizedValue,
-        array $fieldContract,
-        mixed $displayValue,
-        bool $displayValueIsLabel,
-        string $adapterKey = '',
-    ): array {
-        $format = (string)($fieldContract['format'] ?? '');
-        if ($format === 'date') {
-            return [
-                'type' => 'date',
-                'source' => 'contract:format=date',
-            ];
-        }
-
-        if ($format === 'date-time') {
-            return [
-                'type' => 'datetime',
-                'source' => 'contract:format=date-time',
-            ];
-        }
-
-        if ($format === 'time') {
-            return [
-                'type' => 'time',
-                'source' => 'contract:format=time',
-                'minuteIncrement' => max(1, (int)($fieldContract['minuteIncrement'] ?? 1)),
-                'min' => trim((string)($fieldContract['min'] ?? '')),
-                'max' => trim((string)($fieldContract['max'] ?? '')),
-            ];
-        }
-
-        $type = (string)($fieldContract['type'] ?? '');
-        if ($type === 'boolean') {
-            return [
-                'type' => 'lightswitch',
-                'source' => 'contract:type=boolean',
-            ];
-        }
-
-        $options = $fieldContract['options'] ?? null;
-        if (is_array($options) && $options !== []) {
-            $selectionMode = (string)($fieldContract['selectionMode'] ?? 'single');
-            return [
-                'type' => $adapterKey === 'checkboxes'
-                    ? 'checkboxes'
-                    : ($adapterKey === 'multiSelect'
-                        ? 'multiselect'
-                        : ($adapterKey === 'radioButtons'
-                            ? 'radioButtons'
-                            : ($selectionMode === 'multiple'
-                                ? 'multiselect'
-                                : ($adapterKey === 'buttonGroup' ? 'buttonGroup' : 'dropdown')))),
-                'source' => 'contract:options',
-                'displayValue' => $displayValueIsLabel ? $displayValue : $normalizedValue,
-                'options' => $this->normalizeReviewOptions($options),
-                'selectionMode' => $selectionMode,
-            ];
-        }
-
-        if ($adapterKey === 'seomatic') {
-            $sections = is_array($fieldContract['sections'] ?? null) ? $fieldContract['sections'] : [];
-
-            return [
-                'type' => 'seomaticBasic',
-                'source' => 'adapter:seomatic',
-                'visibleFields' => [
-                    'seoTitle' => $this->asBool($sections['seoTitle'] ?? true, true),
-                    'siteNamePosition' => $this->asBool($sections['siteNamePosition'] ?? true, true),
-                    'seoDescription' => $this->asBool($sections['seoDescription'] ?? true, true),
-                    'seoKeywords' => $this->asBool($sections['seoKeywords'] ?? true, true),
-                ],
-            ];
-        }
-
-        if ($adapterKey === 'addresses') {
-            return [
-                'type' => 'addresses',
-                'source' => 'adapter:addresses',
-            ];
-        }
-
-        if ($adapterKey === 'icon') {
-            return [
-                'type' => 'iconPreview',
-                'source' => 'adapter:icon',
-                'iconSvg' => $this->iconSvgForValue($normalizedValue),
-            ];
-        }
-
-        if ($adapterKey === 'link') {
-            return $this->buildLinkReviewEditorPayload($normalizedValue, $fieldContract);
-        }
-
-        if ($adapterKey === 'table') {
-            return $this->buildTableReviewEditorPayload($definition, $fieldUid, $normalizedValue, $fieldContract);
-        }
-
-        if ($adapterKey === 'range') {
-            return [
-                'type' => 'range',
-                'source' => 'adapter:range',
-                'min' => $fieldContract['min'] ?? 0,
-                'max' => $fieldContract['max'] ?? 100,
-                'step' => $fieldContract['step'] ?? 1,
-                'suffix' => trim((string)($fieldContract['suffix'] ?? '')),
-            ];
-        }
-
-        if ($adapterKey === 'money') {
-            return [
-                'type' => 'money',
-                'source' => 'adapter:money',
-                'currency' => trim((string)($fieldContract['currency'] ?? '')),
-                'currencyLabel' => trim((string)($fieldContract['currencyLabel'] ?? '')),
-                'showCurrency' => $this->asBool($fieldContract['showCurrency'] ?? false, false),
-                'decimals' => max(0, (int)($fieldContract['decimals'] ?? 2)),
-                'min' => $fieldContract['min'] ?? null,
-                'max' => $fieldContract['max'] ?? null,
-            ];
-        }
-
-        if ($adapterKey === 'json') {
-            return [
-                'type' => 'textarea',
-                'source' => 'adapter:json',
-                'displayMode' => 'json',
-            ];
-        }
-
-        if (in_array($adapterKey, ['categories', 'tags', 'entries'], true)) {
-            return [
-                'type' => 'relatedTitles',
-                'source' => 'adapter:related',
-            ];
-        }
-
-        return [
-            'type' => 'textarea',
-            'source' => 'fallback:textarea',
-            'displayMode' => $adapterKey === 'ckeditor' ? 'richtext' : 'default',
-        ];
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function buildTableReviewEditorPayload(Workflow $definition, string $fieldUid, mixed $normalizedValue, array $fieldContract): array
-    {
-        $previewHtml = '';
-        $field = $this->getCustomField($definition, $fieldUid);
-
-        if ($field instanceof TableField) {
-            $previewHtml = $this->tablePreviewHtmlForValue($field, $normalizedValue);
-        }
-
-        return [
-            'type' => 'tablePreview',
-            'source' => 'adapter:table',
-            'displayMode' => 'table',
-            'previewHtml' => $previewHtml,
-            'rowCount' => is_array($normalizedValue) ? count($normalizedValue) : 0,
-            'columnCount' => is_array($fieldContract['columns'] ?? null) ? count($fieldContract['columns']) : 0,
-            'staticRows' => $this->asBool($fieldContract['staticRows'] ?? false, false),
-            'columnLabels' => $this->tableReviewColumnLabels($fieldContract['columns'] ?? []),
-        ];
-    }
-
-    /**
-     * @param array<int, mixed> $options
-     * @return array<int, array{value:string,label:string}>
-     */
-    private function normalizeReviewOptions(array $options): array
-    {
-        $normalized = [];
-
-        foreach ($options as $option) {
-            if (!is_array($option)) {
-                continue;
-            }
-
-            $value = trim((string)($option['value'] ?? ''));
-            if ($value === '') {
-                continue;
-            }
-
-            $label = trim((string)($option['label'] ?? $value));
-            $normalized[] = [
-                'value' => $value,
-                'label' => $label !== '' ? $label : $value,
-            ];
-        }
-
-        return $normalized;
-    }
-
-    /**
-     * @return array{0:mixed,1:bool}
-     */
-    private function resolveDisplayValue(mixed $normalizedValue, array $fieldContract): array
-    {
-        $options = $fieldContract['options'] ?? null;
-        if (!is_array($options) || $options === []) {
-            return [$normalizedValue, false];
-        }
-
-        if (is_array($normalizedValue)) {
-            $labels = [];
-            $usedLabel = false;
-
-            foreach ($normalizedValue as $item) {
-                [$resolved, $isLabel] = $this->resolveDisplayValue($item, $fieldContract);
-                $labels[] = $resolved;
-                $usedLabel = $usedLabel || $isLabel;
-            }
-
-            return [$labels, $usedLabel];
-        }
-
-        $normalized = trim((string)$normalizedValue);
-        if ($normalized === '') {
-            return [$normalizedValue, false];
-        }
-
-        foreach ($options as $option) {
-            if (!is_array($option)) {
-                continue;
-            }
-
-            $optionValue = trim((string)($option['value'] ?? ''));
-            if ($optionValue !== $normalized) {
-                continue;
-            }
-
-            $label = trim((string)($option['label'] ?? ''));
-            if ($label !== '' && $label !== $normalized) {
-                return [$label, true];
-            }
-
-            return [$normalizedValue, false];
-        }
-
-        return [$normalizedValue, false];
     }
 
     private function getCustomField(Workflow $definition, string $fieldUid): ?FieldInterface
@@ -853,7 +481,7 @@ class AiResponseNormalizer extends Component
         }
 
         if ($type === 'boolean') {
-            return $this->asBool($value, false);
+            return BooleanValue::parse($value, false);
         }
 
         if ($type === 'array') {
@@ -938,7 +566,7 @@ class AiResponseNormalizer extends Component
             }
         }
 
-        $allowCustomValue = $this->asBool($fieldContract['allowCustomValue'] ?? false, false);
+        $allowCustomValue = BooleanValue::parse($fieldContract['allowCustomValue'] ?? false, false);
         if (is_array($options) && $options !== [] && !$allowCustomValue) {
             if ($type === 'array' && !$this->matchesOptions($normalizedValue, $options)) {
                 $errors[] = 'Suggestion values must match the configured options.';
@@ -1042,50 +670,6 @@ class AiResponseNormalizer extends Component
     }
 
     /**
-     * @param array<string,mixed> $fieldContract
-     * @return array<string,mixed>
-     */
-    private function buildLinkReviewEditorPayload(mixed $normalizedValue, array $fieldContract): array
-    {
-        $value = is_array($normalizedValue) ? $normalizedValue : [];
-        $typeId = trim((string)($value['type'] ?? ''));
-        $typeLabels = is_array($fieldContract['typeLabels'] ?? null) ? $fieldContract['typeLabels'] : [];
-        $typeLabel = trim((string)($typeLabels[$typeId] ?? $typeId));
-        $destination = trim((string)($value['value'] ?? ''));
-        $context = '';
-
-        $candidateListKey = $typeId !== '' ? sprintf('%sCandidates', $typeId) : '';
-        $candidateList = $candidateListKey !== '' && is_array($fieldContract[$candidateListKey] ?? null)
-            ? $fieldContract[$candidateListKey]
-            : [];
-
-        foreach ($candidateList as $candidate) {
-            if (!is_array($candidate)) {
-                continue;
-            }
-
-            if (trim((string)($candidate['candidateKey'] ?? '')) !== $destination) {
-                continue;
-            }
-
-            $destination = trim((string)($candidate['title'] ?? $destination));
-            $context = trim((string)($candidate['context'] ?? ''));
-            break;
-        }
-
-        return [
-            'type' => 'linkPreview',
-            'source' => 'adapter:link',
-            'typeLabel' => $typeLabel,
-            'destination' => $destination,
-            'context' => $context,
-            'label' => trim((string)($value['label'] ?? '')),
-            'urlSuffix' => trim((string)($value['urlSuffix'] ?? '')),
-            'openInNewTab' => $this->asBool($value['openInNewTab'] ?? false, false),
-        ];
-    }
-
-    /**
      * @param array<int, mixed> $options
      */
     private function matchesOption(mixed $value, array $options): bool
@@ -1134,76 +718,6 @@ class AiResponseNormalizer extends Component
         return preg_match('/^#?(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/', trim($value)) === 1;
     }
 
-    private function iconSvgForValue(mixed $value): string
-    {
-        $icon = trim((string)$value);
-        // Only Craft system icon names. Cp::iconSvg() also accepts file paths and markup, which a model must not choose.
-        if ($icon === '' || !preg_match('/^[\da-z\-]+$/', $icon)) {
-            return '';
-        }
-
-        try {
-            return Cp::iconSvg($icon) ?? '';
-        } catch (\Throwable) {
-            return '';
-        }
-    }
-
-    private function tablePreviewHtmlForValue(TableField $field, mixed $value): string
-    {
-        if (!is_array($value) || empty($field->columns)) {
-            return '';
-        }
-
-        try {
-            $normalizedRows = $field->normalizeValue($value, null);
-            if (!is_array($normalizedRows)) {
-                return '';
-            }
-
-            return Cp::editableTableFieldHtml([
-                'id' => sprintf('autofill-review-table-%s', $field->handle ?: $field->uid ?: uniqid('', true)),
-                'name' => $field->handle ?: 'autofillReviewTable',
-                'cols' => $field->columns,
-                'rows' => $normalizedRows,
-                'static' => true,
-                'fullWidth' => true,
-                'allowAdd' => false,
-                'allowDelete' => false,
-                'allowReorder' => false,
-                'staticRows' => (bool)$field->staticRows,
-                'includeRowId' => (bool)$field->staticRows,
-            ]);
-        } catch (\Throwable) {
-            return '';
-        }
-    }
-
-    /**
-     * @param mixed $columns
-     * @return string[]
-     */
-    private function tableReviewColumnLabels(mixed $columns): array
-    {
-        if (!is_array($columns)) {
-            return [];
-        }
-
-        $labels = [];
-        foreach ($columns as $column) {
-            if (!is_array($column)) {
-                continue;
-            }
-
-            $label = trim((string)($column['label'] ?? $column['key'] ?? ''));
-            if ($label !== '') {
-                $labels[] = $label;
-            }
-        }
-
-        return $labels;
-    }
-
     private function isBoolLike(mixed $value): bool
     {
         if (is_bool($value) || is_numeric($value)) {
@@ -1215,33 +729,6 @@ class AiResponseNormalizer extends Component
         }
 
         return in_array(strtolower(trim($value)), ['0', '1', 'false', 'true', 'off', 'on', 'no', 'yes'], true);
-    }
-
-    private function asBool(mixed $value, bool $defaultValue = true): bool
-    {
-        if ($value === null || $value === '') {
-            return $defaultValue;
-        }
-
-        if (is_bool($value)) {
-            return $value;
-        }
-
-        if (is_numeric($value)) {
-            return (float)$value !== 0.0;
-        }
-
-        $normalized = strtolower(trim((string)$value));
-
-        if (in_array($normalized, ['0', 'false', 'off', 'no'], true)) {
-            return false;
-        }
-
-        if (in_array($normalized, ['1', 'true', 'on', 'yes'], true)) {
-            return true;
-        }
-
-        return $defaultValue;
     }
 
     private function normalizeName(mixed $value): string

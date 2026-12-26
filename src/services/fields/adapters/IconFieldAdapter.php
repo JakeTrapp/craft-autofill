@@ -10,9 +10,10 @@ use craft\base\FieldInterface;
 use craft\elements\Entry;
 use craft\fields\Icon;
 use craft\fields\data\IconData;
+use craft\helpers\Cp;
 use RuntimeException;
 
-class IconFieldAdapter implements FieldAdapterInterface
+class IconFieldAdapter extends AbstractFieldAdapter
 {
     /**
      * @var array<string, mixed>|null
@@ -148,6 +149,28 @@ class IconFieldAdapter implements FieldAdapterInterface
         $normalized = preg_replace('/\s+/', '-', trim($normalized)) ?? $normalized;
 
         return trim($normalized);
+    }
+
+    protected function describeFieldReview(FieldInterface $field, mixed $value, array $contract): array
+    {
+        if (!$this->usesBuiltInKey('icon')) return parent::describeFieldReview($field, $value, $contract);
+
+        return ['type' => 'iconPreview', 'source' => 'adapter:icon', 'iconSvg' => $this->iconSvg($value)];
+    }
+
+    private function iconSvg(mixed $value): string
+    {
+        $icon = trim((string)$value);
+        // Only Craft system icon names. Cp::iconSvg() also accepts file paths and markup, which a model must not choose.
+        if ($icon === '' || !preg_match('/^[\da-z\-]+$/', $icon)) {
+            return '';
+        }
+
+        try {
+            return Cp::iconSvg($icon) ?? '';
+        } catch (\Throwable) {
+            return '';
+        }
     }
 
     public function applySuggestionToEntry(FieldInterface $field, ElementInterface $entry, mixed $value): mixed

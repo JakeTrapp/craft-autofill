@@ -7,6 +7,7 @@ namespace jtdev\craftautofill\services\ai;
 use Craft;
 use craft\base\Component;
 use craft\base\ElementInterface;
+use craft\base\FieldInterface;
 use craft\elements\Asset;
 use craft\elements\Entry;
 use jtdev\craftautofill\AutofillPlugin;
@@ -15,6 +16,7 @@ use jtdev\craftautofill\models\Workflow;
 use jtdev\craftautofill\services\assets\AssetInputService;
 use jtdev\craftautofill\services\fields\FieldValuePresence;
 use jtdev\craftautofill\services\fields\adapters\AbstractRelatedElementsFieldAdapter;
+use jtdev\craftautofill\services\fields\adapters\FieldAdapterInterface;
 use RuntimeException;
 
 class AutofillFieldConfigBuilder extends Component
@@ -51,10 +53,7 @@ class AutofillFieldConfigBuilder extends Component
         foreach ($this->nativeFields() as $uid => $meta) {
             $fieldNameByUid[$uid] = $meta['name'];
             $fieldHandleByUid[$uid] = $meta['handle'];
-            $fieldContractsByUid[$uid] = array_filter([
-                'type' => $meta['type'],
-                'format' => $meta['format'] ?? null,
-            ], static fn($value) => $value !== null);
+            $fieldContractsByUid[$uid] = $this->nativeContract($uid, $entry);
             $fieldAdapterKeyByUid[$uid] = $meta['adapter'];
             $contextValueByUid[$uid] = '';
         }
@@ -81,41 +80,22 @@ class AutofillFieldConfigBuilder extends Component
             }
         }
 
-        if ($definition->entryTypeUid !== '' || $definition->volumeUid !== '') {
-            $scope = $definition->volumeUid !== ''
-                ? Craft::$app->getVolumes()->getVolumeByUid($definition->volumeUid)
-                : Craft::$app->getEntries()->getEntryTypeByUid($definition->entryTypeUid);
-
-            foreach ($scope?->getFieldLayout()->getCustomFields() ?? [] as $layoutField) {
-                $uid = trim((string)($layoutField->layoutElement->uid ?? ''));
-                if ($uid === '') {
-                    $uid = trim((string)($layoutField->uid ?? ''));
-                }
-                if ($uid === '') {
-                    continue;
-                }
-
-                if (!isset($rowPromptConfigByUid[$uid]) && !isset($contextUids[$uid])) continue;
-                $adapter = $adapterService->getAdapterForField($layoutField);
-                if ($adapter === null) {
-                    continue;
-                }
-
-                $fieldContractsByUid[$uid] = \jtdev\craftautofill\services\fields\adapters\AbstractRelatedElementsFieldAdapter::withReferenceElement($entry, fn(): array => $adapter->buildPromptContract($layoutField, $rowPromptConfigByUid[$uid] ?? []));
-                $fieldNameByUid[$uid] = (string)($layoutField->name ?? $uid);
-                $fieldHandleByUid[$uid] = (string)($layoutField->handle ?? '');
-                $fieldAdapterKeyByUid[$uid] = $adapter->getKey();
-                $rawValue = $this->resolveCustomFieldRawValue($entry, $layoutField->handle ?? '');
-                $hasCurrentValueByUid[$uid] = $entry !== null && !FieldValuePresence::isEmpty($rawValue, $entry, $layoutField);
-                $readCurrent = isset($contextUids[$uid]) || ($rowPromptConfigByUid[$uid]['includeCurrentFieldValue'] ?? true) || $this->relatedForceUseCurrentValues($rowPromptConfigByUid[$uid] ?? []);
-                $contextValueByUid[$uid] = $readCurrent && $hasCurrentValueByUid[$uid] ? $this->resolveCustomFieldContextValue($rawValue, $layoutField, $adapter) : '';
-                if (
-                    $adapter instanceof AbstractRelatedElementsFieldAdapter &&
-                    $this->relatedForceUseCurrentValues($rowPromptConfigByUid[$uid] ?? [])
-                ) {
-                    $currentValueByUid[$uid] = $adapter->getCurrentTitles($rawValue);
-                }
+        foreach ($this->layoutFields($definition) as $uid => $layoutField) {
+            if (!isset($rowPromptConfigByUid[$uid]) && !isset($contextUids[$uid])) continue;
+            $adapter = $adapterService->getAdapterForField($layoutField);
+            if ($adapter === null) {
+                continue;
             }
+
+            $fieldContractsByUid[$uid] = \jtdev\craftautofill\services\fields\adapters\AbstractRelatedElementsFieldAdapter::withReferenceElement($entry, fn(): array => $adapter->buildPromptContract($layoutField, $rowPromptConfigByUid[$uid] ?? []));
+            $fieldNameByUid[$uid] = (string)($layoutField->name ?? $uid);
+            $fieldHandleByUid[$uid] = (string)($layoutField->handle ?? '');
+            $fieldAdapterKeyByUid[$uid] = $adapter->getKey();
+            $rawValue = $this->resolveCustomFieldRawValue($entry, $layoutField->handle ?? '');
+            $hasCurrentValueByUid[$uid] = $entry !== null && !FieldValuePresence::isEmpty($rawValue, $entry, $layoutField);
+            $readCurrent = isset($contextUids[$uid]) || ($rowPromptConfigByUid[$uid]['includeCurrentFieldValue'] ?? true) || $this->relatedForceUseCurrentValues($rowPromptConfigByUid[$uid] ?? []);
+            $contextValueByUid[$uid] = $readCurrent && $hasCurrentValueByUid[$uid] ? $this->resolveCustomFieldContextValue($rawValue, $layoutField, $adapter) : '';
+            $currentValueByUid[$uid] = $this->retainedTitles($adapter, $rawValue, $rowPromptConfigByUid[$uid] ?? []);
         }
 
         if ($entry instanceof Entry) {
@@ -129,18 +109,17 @@ class AutofillFieldConfigBuilder extends Component
         if ($entry instanceof Asset) {
             $fieldNameByUid['__native__:alt'] = 'Alt text';
             $fieldHandleByUid['__native__:alt'] = 'alt';
-            $fieldContractsByUid['__native__:alt'] = ['type' => 'string'];
+            $fieldContractsByUid['__native__:alt'] = $this->nativeContract('__native__:alt', $entry);
             $fieldAdapterKeyByUid['__native__:alt'] = 'plainText';
             $contextValueByUid['__native__:alt'] = (string)$entry->alt;
             $contextValueByUid['__native__:title'] = (string)$entry->title;
             $fieldNameByUid['__asset__:file'] = 'This asset’s file';
             $fieldHandleByUid['__asset__:file'] = '__file';
-            $fieldContractsByUid['__asset__:file'] = ['type' => 'file'];
+            $fieldContractsByUid['__asset__:file'] = $this->nativeContract('__asset__:file', $entry);
         }
 
         if ($entry instanceof Entry || $entry instanceof Asset) {
-            $nativeHandles = $entry instanceof Asset ? ['title', 'alt'] : array_column($this->nativeFields(), 'handle');
-            foreach ($nativeHandles as $handle) {
+            foreach ($this->nativeHandles($entry) as $handle) {
                 $hasCurrentValueByUid['__native__:' . $handle] = !FieldValuePresence::isEmpty($entry->{$handle}, $entry);
             }
         }
@@ -159,6 +138,101 @@ class AutofillFieldConfigBuilder extends Component
             'assetMetadataByUid' => $assetMetadataByUid,
             'currentValueByUid' => $currentValueByUid,
         ];
+    }
+
+    /**
+     * What saving one suggestion needs to know about its output: only that field is read, and no choices are loaded.
+     *
+     * @return array{field: ?FieldInterface, row: array<string, mixed>, contract: array<string, mixed>, currentValue: ?array, hasCurrentValue: bool}|null
+     * Null when the workflow has no such enabled output. `field` is null for native properties.
+     */
+    public function outputForSave(Workflow $definition, ElementInterface $element, string $uid): ?array
+    {
+        $row = null;
+        foreach ($definition->rows as $candidate) {
+            if (is_array($candidate) && ($candidate['enabled'] ?? true) !== false && (string)($candidate['targetFieldUid'] ?? '') === $uid) {
+                $row = $candidate;
+                break;
+            }
+        }
+        if ($row === null) {
+            return null;
+        }
+
+        // Refuses the save when an asset the workflow reads is no longer available to this user.
+        (new AssetInputService())->collect($definition, $element, false);
+
+        $contract = $this->nativeContract($uid, $element);
+        if ($contract !== null) {
+            $handle = substr($uid, strlen('__native__:'));
+            return [
+                'field' => null,
+                'row' => $row,
+                'contract' => $contract,
+                'currentValue' => null,
+                'hasCurrentValue' => in_array($handle, $this->nativeHandles($element), true) && !FieldValuePresence::isEmpty($element->{$handle}, $element),
+            ];
+        }
+
+        $field = $this->layoutFields($definition)[$uid] ?? null;
+        $adapter = $field === null ? null : AutofillPlugin::getInstance()->getFieldAdapterService()->getAdapterForField($field);
+        if ($adapter === null) {
+            return null;
+        }
+        $current = $this->resolveCustomFieldRawValue($element, $field->handle);
+        return [
+            'field' => $field,
+            'row' => $row,
+            'contract' => [],
+            'currentValue' => $this->retainedTitles($adapter, $current, $row),
+            'hasCurrentValue' => !FieldValuePresence::isEmpty($current, $element, $field),
+        ];
+    }
+
+    /** @return array<string, FieldInterface> The custom fields in the workflow's layout, by layout UID. */
+    private function layoutFields(Workflow $definition): array
+    {
+        $scope = match (true) {
+            $definition->volumeUid !== '' => Craft::$app->getVolumes()->getVolumeByUid($definition->volumeUid),
+            $definition->entryTypeUid !== '' => Craft::$app->getEntries()->getEntryTypeByUid($definition->entryTypeUid),
+            default => null,
+        };
+
+        $fields = [];
+        foreach ($scope?->getFieldLayout()->getCustomFields() ?? [] as $field) {
+            $uid = trim((string)($field->layoutElement->uid ?? '')) ?: trim((string)($field->uid ?? ''));
+            if ($uid !== '') {
+                $fields[$uid] = $field;
+            }
+        }
+        return $fields;
+    }
+
+    /** @return array<string, string>|null Null when the UID isn't a native property of this kind of element. */
+    private function nativeContract(string $uid, ?ElementInterface $element): ?array
+    {
+        if ($element instanceof Asset && $uid === '__native__:alt') {
+            return ['type' => 'string'];
+        }
+        if ($element instanceof Asset && $uid === '__asset__:file') {
+            return ['type' => 'file'];
+        }
+        $meta = $this->nativeFields()[$uid] ?? null;
+        return $meta === null ? null : array_intersect_key($meta, ['type' => true, 'format' => true]);
+    }
+
+    /** @return string[] */
+    private function nativeHandles(ElementInterface $element): array
+    {
+        return $element instanceof Asset ? ['title', 'alt'] : array_column($this->nativeFields(), 'handle');
+    }
+
+    /** @return string[]|null The saved titles a relation output must keep, when it's configured to. */
+    private function retainedTitles(FieldAdapterInterface $adapter, mixed $value, array $row): ?array
+    {
+        return $adapter instanceof AbstractRelatedElementsFieldAdapter && $this->relatedForceUseCurrentValues($row)
+            ? $adapter->getCurrentTitles($value)
+            : null;
     }
 
     private function resolveEntry(?int $entryId, ?int $siteId): ?Entry

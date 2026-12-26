@@ -10,7 +10,7 @@ use craft\elements\Entry;
 use craft\fields\Lightswitch;
 use RuntimeException;
 
-class LightswitchFieldAdapter implements FieldAdapterInterface
+class LightswitchFieldAdapter extends AbstractFieldAdapter
 {
     public function getKey(): string
     {

@@ -10,7 +10,7 @@ use craft\elements\Entry;
 use craft\fields\Number;
 use RuntimeException;
 
-class NumberFieldAdapter implements FieldAdapterInterface
+class NumberFieldAdapter extends AbstractFieldAdapter
 {
     public function getKey(): string
     {

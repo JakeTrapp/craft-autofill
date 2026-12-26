@@ -10,7 +10,7 @@ use craft\elements\Entry;
 use craft\fields\Checkboxes;
 use RuntimeException;
 
-class CheckboxesFieldAdapter implements FieldAdapterInterface
+class CheckboxesFieldAdapter extends AbstractFieldAdapter
 {
     public function getKey(): string
     {
@@ -116,6 +116,13 @@ class CheckboxesFieldAdapter implements FieldAdapterInterface
             $value,
             OptionFieldValueHelper::normalizedOptionsFromBaseField($field),
         );
+    }
+
+    protected function optionEditorType(string $selectionMode): string
+    {
+        if (!$this->usesBuiltInKey('checkboxes')) return parent::optionEditorType($selectionMode);
+
+        return 'checkboxes';
     }
 
     public function applySuggestionToEntry(FieldInterface $field, ElementInterface $entry, mixed $value): mixed

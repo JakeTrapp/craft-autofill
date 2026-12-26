@@ -11,7 +11,7 @@ use craft\fields\Date;
 use Craft;
 use RuntimeException;
 
-class DateFieldAdapter implements FieldAdapterInterface
+class DateFieldAdapter extends AbstractFieldAdapter
 {
     public function getKey(): string
     {

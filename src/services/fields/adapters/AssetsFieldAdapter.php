@@ -13,7 +13,7 @@ use RuntimeException;
 use Throwable;
 
 /** Handles read-only context and selecting existing assets for an Assets field output. */
-class AssetsFieldAdapter implements FieldAdapterInterface
+class AssetsFieldAdapter extends AbstractFieldAdapter
 {
     private const MAX_CANDIDATES = 250;
 

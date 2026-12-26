@@ -7,11 +7,13 @@ namespace jtdev\craftautofill\services\fields\adapters;
 use Craft;
 use craft\base\ElementInterface;
 use craft\base\FieldInterface;
+use jtdev\craftautofill\helpers\BooleanValue;
+use jtdev\craftautofill\reviewkit\comparison\ComparisonBuilder;
 use nystudio107\seomatic\fields\SeoSettings;
 use nystudio107\seomatic\models\MetaGlobalVars;
 use RuntimeException;
 
-class SeomaticFieldAdapter implements FieldAdapterInterface
+class SeomaticFieldAdapter extends AbstractFieldAdapter
 {
     private const SUPPORTED_SOURCE_KEYS = [
         'seoTitleSource',
@@ -173,6 +175,39 @@ class SeomaticFieldAdapter implements FieldAdapterInterface
             ];
         }
         return $rows;
+    }
+
+    /** Only the sections this output fills, so a section the row leaves out is never changed. */
+    public function normalizeForOutput(FieldInterface $field, mixed $value, array $row, mixed $currentValue = null): mixed
+    {
+        return $this->normalizeSuggestion($field, $value, $this->buildPromptContract($field, $row)['sections'] ?? null);
+    }
+
+    protected function describeFieldReview(FieldInterface $field, mixed $value, array $contract): array
+    {
+        if (!$this->usesBuiltInKey('seomatic')) return parent::describeFieldReview($field, $value, $contract);
+
+        $sections = is_array($contract['sections'] ?? null) ? $contract['sections'] : [];
+        $visibleFields = [];
+        foreach (self::SUPPORTED_VALUE_KEYS as $key) {
+            $visibleFields[$key] = BooleanValue::parse($sections[$key] ?? true, true);
+        }
+
+        return ['type' => 'seomaticBasic', 'source' => 'adapter:seomatic', 'visibleFields' => $visibleFields];
+    }
+
+    /** Compares each suggested SEO value with the saved one. */
+    public function compareSuggestion(
+        FieldInterface $field,
+        ElementInterface $element,
+        mixed $value,
+        bool $invalid,
+        ComparisonBuilder $builder,
+    ): array {
+        return $builder->group(array_map(static fn(array $row): array => [
+            'label' => $row['label'],
+            'comparison' => $builder->text($row['current'], $row['suggested']),
+        ], $this->comparisonValues($field, $element, $value)));
     }
 
     public function applySuggestionToEntry(FieldInterface $field, ElementInterface $entry, mixed $value): mixed

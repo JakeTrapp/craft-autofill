@@ -9,11 +9,12 @@ use craft\base\FieldInterface;
 use craft\elements\Entry;
 use craft\fields\Money;
 use craft\helpers\MoneyHelper;
+use jtdev\craftautofill\helpers\BooleanValue;
 use Money\Currency;
 use Money\Money as MoneyLibrary;
 use RuntimeException;
 
-class MoneyFieldAdapter implements FieldAdapterInterface
+class MoneyFieldAdapter extends AbstractFieldAdapter
 {
     public function getKey(): string
     {
@@ -135,6 +136,22 @@ class MoneyFieldAdapter implements FieldAdapterInterface
     public function normalizeSuggestion(FieldInterface $field, mixed $value): mixed
     {
         return $this->normalizeMoneyAmount($field, $value);
+    }
+
+    protected function describeFieldReview(FieldInterface $field, mixed $value, array $contract): array
+    {
+        if (!$this->usesBuiltInKey('money')) return parent::describeFieldReview($field, $value, $contract);
+
+        return [
+            'type' => 'money',
+            'source' => 'adapter:money',
+            'currency' => trim((string)($contract['currency'] ?? '')),
+            'currencyLabel' => trim((string)($contract['currencyLabel'] ?? '')),
+            'showCurrency' => BooleanValue::parse($contract['showCurrency'] ?? false, false),
+            'decimals' => max(0, (int)($contract['decimals'] ?? 2)),
+            'min' => $contract['min'] ?? null,
+            'max' => $contract['max'] ?? null,
+        ];
     }
 
     public function applySuggestionToEntry(FieldInterface $field, ElementInterface $entry, mixed $value): mixed

@@ -8,11 +8,13 @@ use craft\base\ElementInterface;
 use craft\base\FieldInterface;
 use craft\elements\Entry;
 use craft\fields\Table as TableField;
+use craft\helpers\Cp;
 use craft\helpers\DateTimeHelper;
 use craft\helpers\Json as JsonHelper;
+use jtdev\craftautofill\helpers\BooleanValue;
 use RuntimeException;
 
-class TableFieldAdapter implements FieldAdapterInterface
+class TableFieldAdapter extends AbstractFieldAdapter
 {
     public function getKey(): string
     {
@@ -160,6 +162,77 @@ class TableFieldAdapter implements FieldAdapterInterface
         }
 
         return $this->normalizeRows($field, $value) ?? [];
+    }
+
+    protected function describeFieldReview(FieldInterface $field, mixed $value, array $contract): array
+    {
+        if (!$this->usesBuiltInKey('table')) return parent::describeFieldReview($field, $value, $contract);
+
+        return [
+            'type' => 'tablePreview',
+            'source' => 'adapter:table',
+            'displayMode' => 'table',
+            'previewHtml' => $field instanceof TableField ? $this->previewHtml($field, $value) : '',
+            'rowCount' => is_array($value) ? count($value) : 0,
+            'columnCount' => is_array($contract['columns'] ?? null) ? count($contract['columns']) : 0,
+            'staticRows' => BooleanValue::parse($contract['staticRows'] ?? false, false),
+            'columnLabels' => $this->columnLabels($contract['columns'] ?? []),
+        ];
+    }
+
+    private function previewHtml(TableField $field, mixed $value): string
+    {
+        if (!is_array($value) || empty($field->columns)) {
+            return '';
+        }
+
+        try {
+            $normalizedRows = $field->normalizeValue($value, null);
+            if (!is_array($normalizedRows)) {
+                return '';
+            }
+
+            return Cp::editableTableFieldHtml([
+                'id' => sprintf('autofill-review-table-%s', $field->handle ?: $field->uid ?: uniqid('', true)),
+                'name' => $field->handle ?: 'autofillReviewTable',
+                'cols' => $field->columns,
+                'rows' => $normalizedRows,
+                'static' => true,
+                'fullWidth' => true,
+                'allowAdd' => false,
+                'allowDelete' => false,
+                'allowReorder' => false,
+                'staticRows' => (bool)$field->staticRows,
+                'includeRowId' => (bool)$field->staticRows,
+            ]);
+        } catch (\Throwable) {
+            return '';
+        }
+    }
+
+    /**
+     * @param mixed $columns
+     * @return string[]
+     */
+    private function columnLabels(mixed $columns): array
+    {
+        if (!is_array($columns)) {
+            return [];
+        }
+
+        $labels = [];
+        foreach ($columns as $column) {
+            if (!is_array($column)) {
+                continue;
+            }
+
+            $label = trim((string)($column['label'] ?? $column['key'] ?? ''));
+            if ($label !== '') {
+                $labels[] = $label;
+            }
+        }
+
+        return $labels;
     }
 
     public function applySuggestionToEntry(FieldInterface $field, ElementInterface $entry, mixed $value): mixed

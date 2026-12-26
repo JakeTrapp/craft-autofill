@@ -11,7 +11,6 @@ use craft\base\FieldInterface;
 use craft\elements\Asset;
 use craft\elements\Entry;
 use craft\elements\User;
-use craft\fields\Addresses;
 use craft\helpers\DateTimeHelper;
 use craft\helpers\Json;
 use jtdev\craftautofill\AutofillPlugin;
@@ -22,7 +21,6 @@ use jtdev\craftautofill\models\ai\AiGenerationResult;
 use jtdev\craftautofill\models\ai\AiModelConfig;
 use jtdev\craftautofill\services\assets\AssetInputService;
 use jtdev\craftautofill\services\fields\FieldValuePresence;
-use jtdev\craftautofill\services\fields\adapters\SeomaticFieldAdapter;
 use jtdev\craftautofill\reviewkit\comparison\ComparisonBuilder;
 use RuntimeException;
 use Throwable;
@@ -421,34 +419,10 @@ class WorkflowRuntimeService extends Component
             }
 
             return $this->withActor($actor, function() use ($builder, $element, $field, $value, $invalid): array {
-                $adapter = AutofillPlugin::getInstance()->getFieldAdapterService()->getAdapterForField($field);
+                $adapter = AutofillPlugin::getInstance()->getFieldAdapterService()->getBehaviorForField($field);
 
-                // SEOmatic: compare each suggested SEO value with the saved one.
-                if ($adapter instanceof SeomaticFieldAdapter) {
-                    return $builder->group(array_map(static fn(array $row): array => [
-                        'label' => $row['label'],
-                        'comparison' => $builder->text($row['current'], $row['suggested']),
-                    ], $adapter->comparisonValues($field, $element, $value)));
-                }
-
-                // Addresses: one line per address. Normalizing address edits can create nested drafts, so the
-                // suggestion isn't applied to a copy.
-                if ($field instanceof Addresses) {
-                    $saved = $element->getFieldValue($field->handle);
-                    $current = $saved instanceof \craft\elements\db\ElementQueryInterface ? (clone $saved)->status(null)->all() : [];
-                    $rows = $adapter !== null ? $adapter->normalizeSuggestion($field, $value) : $value;
-                    return $builder->addresses($current, is_array($rows) ? $rows : []);
-                }
-
-                // Invalid suggestions can’t be applied, so show the raw value against the saved one.
-                if ($invalid || $adapter === null) {
-                    return $builder->auto($field->serializeValue($element->getFieldValue($field->handle), $element), $value);
-                }
-
-                $candidate = clone $element;
-                $candidate->setFieldValue($field->handle, $element->getFieldValue($field->handle));
-                $adapter->applySuggestionToEntry($field, $candidate, $value);
-                return $builder->field($field, $element, $candidate);
+                return $adapter?->compareSuggestion($field, $element, $value, $invalid, $builder)
+                    ?? $builder->auto($field->serializeValue($element->getFieldValue($field->handle), $element), $value);
             });
         } catch (Throwable $exception) {
             Craft::warning("Autofill could not compare a suggestion: {$exception->getMessage()}", __METHOD__);
@@ -476,57 +450,15 @@ class WorkflowRuntimeService extends Component
 
             foreach ($element->getFieldLayout()?->getCustomFields() ?? [] as $field) {
                 if ((string)($field->layoutElement->uid ?? $field->uid) === $uid) {
-                    return $this->withActor($actor, fn(): bool => $this->matchesCustomField($element, $field, $suggestion['value']), $element);
+                    return $this->withActor($actor, fn(): bool =>
+                        AutofillPlugin::getInstance()->getFieldAdapterService()->getBehaviorForField($field)
+                            ?->matchesSavedValue($field, $element, $suggestion['value']) ?? false, $element);
                 }
             }
         } catch (Throwable) {
             // An uncertain comparison must leave the suggestion available for review.
         }
         return false;
-    }
-
-    private function matchesCustomField(ElementInterface $element, FieldInterface $field, mixed $value): bool
-    {
-        $adapter = AutofillPlugin::getInstance()->getFieldAdapterService()->getAdapterForField($field);
-        if ($adapter === null) return false;
-
-        $current = $element->getFieldValue($field->handle);
-        $before = $field->serializeValue($current, $element);
-        // Adapters prepare an assignment in memory. Use an isolated element so
-        // the comparison takes the same path as apply without saving content.
-        $candidate = clone $element;
-        $candidate->setFieldValue($field->handle, $current);
-        $assignment = $adapter->applySuggestionToEntry($field, $candidate, $value);
-        if ($field instanceof Addresses) {
-            // Normalizing address edits on a draft can create nested drafts.
-            // Only compare patches that retain the same existing IDs and order.
-            if (!is_array($before) || !is_array($assignment) || array_keys($before) !== array_keys($assignment)) return false;
-            foreach ($assignment as $id => $patch) {
-                if (!is_int($id)) return false;
-                foreach ($patch as $key => $item) {
-                    if (($before[$id][$key] ?? null) !== $item) return false;
-                }
-            }
-            return true;
-        }
-        $after = $field->serializeValue($candidate->getFieldValue($field->handle), $candidate);
-
-        return $this->comparableValue($before) === $this->comparableValue($after);
-    }
-
-    private function comparableValue(mixed $value): string
-    {
-        return Json::encode($this->sortObjectKeys(Json::decode(Json::encode($value), false)));
-    }
-
-    private function sortObjectKeys(mixed $value): mixed
-    {
-        if ($value instanceof \stdClass) {
-            $properties = get_object_vars($value);
-            ksort($properties, SORT_STRING);
-            return (object)array_map($this->sortObjectKeys(...), $properties);
-        }
-        return is_array($value) ? array_map($this->sortObjectKeys(...), $value) : $value;
     }
 
     private function nativeValueForSuggestion(ElementInterface $element, string $handle, mixed $value): mixed

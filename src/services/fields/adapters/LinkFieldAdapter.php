@@ -22,10 +22,11 @@ use craft\fields\linktypes\Category as CategoryLinkType;
 use craft\fields\linktypes\Entry as EntryLinkType;
 use craft\helpers\Json;
 use craft\validators\StringValidator;
+use jtdev\craftautofill\helpers\BooleanValue;
 use RuntimeException;
 use yii\base\InvalidArgumentException;
 
-class LinkFieldAdapter implements FieldAdapterInterface
+class LinkFieldAdapter extends AbstractFieldAdapter
 {
     private const ELEMENT_TYPE_ENTRY = 'entry';
     private const ELEMENT_TYPE_CATEGORY = 'category';
@@ -273,6 +274,48 @@ class LinkFieldAdapter implements FieldAdapterInterface
 
         [, $normalized] = $this->payloadFromSuggestion($field, $value);
         return $normalized;
+    }
+
+    protected function describeFieldReview(FieldInterface $field, mixed $value, array $contract): array
+    {
+        if (!$this->usesBuiltInKey('link')) return parent::describeFieldReview($field, $value, $contract);
+
+        $value = is_array($value) ? $value : [];
+        $typeId = trim((string)($value['type'] ?? ''));
+        $typeLabels = is_array($contract['typeLabels'] ?? null) ? $contract['typeLabels'] : [];
+        $typeLabel = trim((string)($typeLabels[$typeId] ?? $typeId));
+        $destination = trim((string)($value['value'] ?? ''));
+        $context = '';
+
+        $candidateListKey = $typeId !== '' ? sprintf('%sCandidates', $typeId) : '';
+        $candidateList = $candidateListKey !== '' && is_array($contract[$candidateListKey] ?? null)
+            ? $contract[$candidateListKey]
+            : [];
+
+        foreach ($candidateList as $candidate) {
+            if (!is_array($candidate)) {
+                continue;
+            }
+
+            if (trim((string)($candidate['candidateKey'] ?? '')) !== $destination) {
+                continue;
+            }
+
+            $destination = trim((string)($candidate['title'] ?? $destination));
+            $context = trim((string)($candidate['context'] ?? ''));
+            break;
+        }
+
+        return [
+            'type' => 'linkPreview',
+            'source' => 'adapter:link',
+            'typeLabel' => $typeLabel,
+            'destination' => $destination,
+            'context' => $context,
+            'label' => trim((string)($value['label'] ?? '')),
+            'urlSuffix' => trim((string)($value['urlSuffix'] ?? '')),
+            'openInNewTab' => BooleanValue::parse($value['openInNewTab'] ?? false, false),
+        ];
     }
 
     public function applySuggestionToEntry(FieldInterface $field, ElementInterface $entry, mixed $value): mixed

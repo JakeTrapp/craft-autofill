@@ -10,7 +10,7 @@ use craft\elements\Entry;
 use craft\fields\ButtonGroup;
 use RuntimeException;
 
-class ButtonGroupFieldAdapter implements FieldAdapterInterface
+class ButtonGroupFieldAdapter extends AbstractFieldAdapter
 {
     public function getKey(): string
     {
@@ -108,6 +108,13 @@ class ButtonGroupFieldAdapter implements FieldAdapterInterface
     public function normalizeSuggestion(FieldInterface $field, mixed $value): mixed
     {
         return OptionFieldValueHelper::normalizeSingleCandidate($value, $this->normalizedOptions($field));
+    }
+
+    protected function optionEditorType(string $selectionMode): string
+    {
+        if (!$this->usesBuiltInKey('buttonGroup')) return parent::optionEditorType($selectionMode);
+
+        return $selectionMode === 'multiple' ? 'multiselect' : 'buttonGroup';
     }
 
     public function applySuggestionToEntry(FieldInterface $field, ElementInterface $entry, mixed $value): mixed

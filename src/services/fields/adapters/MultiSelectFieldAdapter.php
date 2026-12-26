@@ -10,7 +10,7 @@ use craft\elements\Entry;
 use craft\fields\MultiSelect;
 use RuntimeException;
 
-class MultiSelectFieldAdapter implements FieldAdapterInterface
+class MultiSelectFieldAdapter extends AbstractFieldAdapter
 {
     public function getKey(): string
     {
@@ -109,6 +109,13 @@ class MultiSelectFieldAdapter implements FieldAdapterInterface
             $value,
             OptionFieldValueHelper::normalizedOptionsFromBaseField($field),
         );
+    }
+
+    protected function optionEditorType(string $selectionMode): string
+    {
+        if (!$this->usesBuiltInKey('multiSelect')) return parent::optionEditorType($selectionMode);
+
+        return 'multiselect';
     }
 
     public function applySuggestionToEntry(FieldInterface $field, ElementInterface $entry, mixed $value): mixed

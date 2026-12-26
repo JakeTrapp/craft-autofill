@@ -9,7 +9,7 @@ use craft\base\FieldInterface;
 use craft\elements\Entry;
 use RuntimeException;
 
-class CkeditorFieldAdapter implements FieldAdapterInterface
+class CkeditorFieldAdapter extends AbstractFieldAdapter
 {
     public function getKey(): string
     {
@@ -92,6 +92,13 @@ class CkeditorFieldAdapter implements FieldAdapterInterface
         }
 
         return '';
+    }
+
+    protected function describeFieldReview(FieldInterface $field, mixed $value, array $contract): array
+    {
+        if (!$this->usesBuiltInKey('ckeditor')) return parent::describeFieldReview($field, $value, $contract);
+
+        return ContractReviewEditor::textarea('richtext');
     }
 
     public function applySuggestionToEntry(FieldInterface $field, ElementInterface $entry, mixed $value): mixed

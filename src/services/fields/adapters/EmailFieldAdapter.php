@@ -10,7 +10,7 @@ use craft\elements\Entry;
 use craft\fields\Email;
 use RuntimeException;
 
-class EmailFieldAdapter implements FieldAdapterInterface
+class EmailFieldAdapter extends AbstractFieldAdapter
 {
     public function getKey(): string
     {

@@ -10,7 +10,7 @@ use craft\elements\Entry;
 use craft\fields\Range;
 use RuntimeException;
 
-class RangeFieldAdapter implements FieldAdapterInterface
+class RangeFieldAdapter extends AbstractFieldAdapter
 {
     public function getKey(): string
     {
@@ -142,6 +142,20 @@ class RangeFieldAdapter implements FieldAdapterInterface
         }
 
         return $this->normalizeNumericValue((float)$raw);
+    }
+
+    protected function describeFieldReview(FieldInterface $field, mixed $value, array $contract): array
+    {
+        if (!$this->usesBuiltInKey('range')) return parent::describeFieldReview($field, $value, $contract);
+
+        return [
+            'type' => 'range',
+            'source' => 'adapter:range',
+            'min' => $contract['min'] ?? 0,
+            'max' => $contract['max'] ?? 100,
+            'step' => $contract['step'] ?? 1,
+            'suffix' => trim((string)($contract['suffix'] ?? '')),
+        ];
     }
 
     public function applySuggestionToEntry(FieldInterface $field, ElementInterface $entry, mixed $value): mixed

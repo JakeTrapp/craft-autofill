@@ -12,7 +12,7 @@ use craft\fields\data\JsonData;
 use craft\helpers\Json as JsonHelper;
 use RuntimeException;
 
-class JsonFieldAdapter implements FieldAdapterInterface
+class JsonFieldAdapter extends AbstractFieldAdapter
 {
     public function getKey(): string
     {
@@ -87,6 +87,20 @@ class JsonFieldAdapter implements FieldAdapterInterface
     public function normalizeSuggestion(FieldInterface $field, mixed $value): mixed
     {
         return $this->normalizeJsonString($value);
+    }
+
+    public function isEmptySuggestion(mixed $normalizedValue): bool
+    {
+        if (!$this->usesBuiltInKey('json')) return parent::isEmptySuggestion($normalizedValue);
+
+        return is_string($normalizedValue) && json_decode($normalizedValue, true) === [];
+    }
+
+    protected function describeFieldReview(FieldInterface $field, mixed $value, array $contract): array
+    {
+        if (!$this->usesBuiltInKey('json')) return parent::describeFieldReview($field, $value, $contract);
+
+        return ['type' => 'textarea', 'source' => 'adapter:json', 'displayMode' => 'json'];
     }
 
     public function applySuggestionToEntry(FieldInterface $field, ElementInterface $entry, mixed $value): mixed

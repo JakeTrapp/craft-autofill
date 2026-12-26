@@ -6,6 +6,7 @@ namespace jtdev\craftautofill\services\fields;
 
 use craft\base\Component;
 use craft\base\FieldInterface;
+use jtdev\craftautofill\services\fields\adapters\AbstractFieldAdapter;
 use jtdev\craftautofill\services\fields\adapters\AddressesFieldAdapter;
 use jtdev\craftautofill\services\fields\adapters\ButtonGroupFieldAdapter;
 use jtdev\craftautofill\services\fields\adapters\CategoriesFieldAdapter;
@@ -20,6 +21,7 @@ use jtdev\craftautofill\services\fields\adapters\EntriesFieldAdapter;
 use jtdev\craftautofill\services\fields\adapters\FieldAdapterInterface;
 use jtdev\craftautofill\services\fields\adapters\IconFieldAdapter;
 use jtdev\craftautofill\services\fields\adapters\JsonFieldAdapter;
+use jtdev\craftautofill\services\fields\adapters\InterfaceOnlyFieldAdapter;
 use jtdev\craftautofill\services\fields\adapters\LightswitchFieldAdapter;
 use jtdev\craftautofill\services\fields\adapters\LinkFieldAdapter;
 use jtdev\craftautofill\services\fields\adapters\MoneyFieldAdapter;
@@ -39,6 +41,11 @@ class FieldAdapterService extends Component
      * @var FieldAdapterInterface[]
      */
     private array $adapters = [];
+
+    /**
+     * @var FieldAdapterInterface[]
+     */
+    private array $builtInAdapters = [];
 
     public function init(): void
     {
@@ -71,6 +78,7 @@ class FieldAdapterService extends Component
             $this->registerAdapter(new EntriesFieldAdapter());
             $this->registerAdapter(new SeomaticFieldAdapter());
             $this->registerAdapter(new CkeditorFieldAdapter());
+            $this->builtInAdapters = $this->adapters;
         }
     }
 
@@ -96,6 +104,24 @@ class FieldAdapterService extends Component
         }
 
         return null;
+    }
+
+    /** The field's adapter with its full behavior, whichever interface it was written against. */
+    public function getBehaviorForField(FieldInterface $field): ?AbstractFieldAdapter
+    {
+        $adapter = $this->getAdapterForField($field);
+        if ($adapter === null || $adapter instanceof AbstractFieldAdapter) {
+            return $adapter;
+        }
+
+        return new InterfaceOnlyFieldAdapter($adapter);
+    }
+
+    /** The adapter Autofill ships under a key, even when a custom one has replaced it. */
+    public function getBuiltInAdapter(string $key): ?AbstractFieldAdapter
+    {
+        $adapter = $this->builtInAdapters[$key] ?? null;
+        return $adapter instanceof AbstractFieldAdapter ? $adapter : null;
     }
 
     public function isFieldSupported(FieldInterface $field): bool

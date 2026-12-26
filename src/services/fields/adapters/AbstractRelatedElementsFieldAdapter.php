@@ -15,9 +15,10 @@ use craft\helpers\Component as ComponentHelper;
 use craft\helpers\ElementHelper;
 use craft\helpers\Json;
 use craft\services\ElementSources;
+use jtdev\craftautofill\helpers\BooleanValue;
 use yii\base\InvalidConfigException;
 
-abstract class AbstractRelatedElementsFieldAdapter implements FieldAdapterInterface
+abstract class AbstractRelatedElementsFieldAdapter extends AbstractFieldAdapter
 {
     /** The default Most popular count, kept for existing workflows that never stored one. */
     public const DEFAULT_TOP_N = 25;
@@ -163,9 +164,54 @@ abstract class AbstractRelatedElementsFieldAdapter implements FieldAdapterInterf
         return $this->suggestionValidationErrors($field, $value) === [];
     }
 
-    /** @return array{titles: string[], dropped: string[]}|null */
+    public function normalizeForOutput(FieldInterface $field, mixed $value, array $row, mixed $currentValue = null): mixed
+    {
+        $titles = $this->normalizeSuggestion($field, $value);
+        if (
+            !$this->reviewsTitles() ||
+            !BooleanValue::parse($row['related']['forceUseCurrentValues'] ?? false, false) ||
+            !is_array($currentValue)
+        ) {
+            return $titles;
+        }
+
+        $merged = [];
+        foreach (array_merge($currentValue, $titles) as $title) {
+            $trimmed = trim((string)$title);
+            if ($trimmed !== '' && !isset($merged[strtolower($trimmed)])) {
+                $merged[strtolower($trimmed)] = $trimmed;
+            }
+        }
+
+        return array_slice(array_values($merged), 0, $this->maxSelections($field));
+    }
+
+    public function validationErrors(FieldInterface $field, mixed $rawValue, mixed $normalizedValue): array
+    {
+        // Retained selections count toward the minimum after merging.
+        return $this->suggestionValidationErrors($field, $rawValue, checkMinimum: false)
+            ?: $this->suggestionValidationErrors($field, $normalizedValue);
+    }
+
+    protected function describeFieldReview(FieldInterface $field, mixed $value, array $contract): array
+    {
+        return $this->reviewsTitles()
+            ? ['type' => 'relatedTitles', 'source' => 'adapter:related']
+            : parent::describeFieldReview($field, $value, $contract);
+    }
+
+    /** Custom adapters extending this class under their own key are validated here but keep the plain editor and values. */
+    private function reviewsTitles(): bool
+    {
+        return in_array($this->getKey(), ['categories', 'tags', 'entries'], true);
+    }
+
     public function pruneUnavailableTitles(FieldInterface $field, mixed $value): ?array
     {
+        if (!$this->reviewsTitles()) {
+            return null;
+        }
+
         if (is_string($value)) {
             $value = json_decode($value, true);
         }

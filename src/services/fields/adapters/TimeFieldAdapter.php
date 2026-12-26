@@ -12,7 +12,7 @@ use craft\helpers\DateTimeHelper;
 use DateTimeInterface;
 use RuntimeException;
 
-class TimeFieldAdapter implements FieldAdapterInterface
+class TimeFieldAdapter extends AbstractFieldAdapter
 {
     public function getKey(): string
     {
