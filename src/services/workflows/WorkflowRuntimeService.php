@@ -305,13 +305,13 @@ class WorkflowRuntimeService extends Component
         $definition->rows = array_values(array_filter($definition->rows, static fn(array $row): bool =>
             ($row['enabled'] ?? true) && $access->canUseField($workflow, (string)($row['targetFieldUid'] ?? ''), $actor, $element, true)));
         if ($definition->rows === []) throw new RuntimeException('No output fields are available to you.');
-        $layoutFields = [];
-        foreach ($element->getFieldLayout()?->getCustomFields() ?? [] as $field) $layoutFields[(string)($field->layoutElement->uid ?? $field->uid)] = $field;
-        $definition->contextRows = array_values(array_filter($definition->contextRows, function(array $row) use ($workflow, $definition, $element, $actor, $access, $assets, $layoutFields): bool {
+        $resolver = AutofillPlugin::getInstance()->getEntryTypeFieldResolverService();
+        $definition->contextRows = array_values(array_filter($definition->contextRows, function(array $row) use ($workflow, $definition, $element, $actor, $access, $assets, $resolver): bool {
             if (!($row['enabled'] ?? true)) return false;
             $uid = (string)($row['fieldUid'] ?? '');
             if (!$access->canUseField($workflow, $uid, $actor, $element, context: true)) return false;
-            if (isset($layoutFields[$uid]) && !$this->canViewLinkedValue($element, $layoutFields[$uid], $actor)) return false;
+            $field = $resolver->resolve($workflow, $uid, $element)?->field;
+            if ($field !== null && !$this->canViewLinkedValue($element, $field, $actor)) return false;
             // Asset context is checked on its own, so one unavailable asset field only drops that field.
             $probe = clone $definition;
             $probe->rows = [];
@@ -325,7 +325,7 @@ class WorkflowRuntimeService extends Component
         }));
         foreach ($definition->rows as $row) {
             if (!(($row['includeCurrentFieldValue'] ?? true) || ($row['related']['forceUseCurrentValues'] ?? false))) continue;
-            $field = $layoutFields[(string)$row['targetFieldUid']] ?? null;
+            $field = $resolver->resolve($workflow, (string)$row['targetFieldUid'], $element)?->field;
             if ($field !== null && !$this->canViewLinkedValue($element, $field, $actor)) throw new RuntimeException('A linked context item is unavailable to you.');
         }
         $assets->collect($definition, $element, false, $actor);
@@ -400,20 +400,15 @@ class WorkflowRuntimeService extends Component
         $builder = new ComparisonBuilder();
 
         try {
-            if (str_starts_with($uid, '__native__:')) {
-                $handle = substr($uid, strlen('__native__:'));
+            $target = AutofillPlugin::getInstance()->getEntryTypeFieldResolverService()->resolveForElement($element, $uid);
+            if ($target?->attribute !== null) {
+                $handle = $target->attribute;
                 $current = $element->getAttributes([$handle])[$handle] ?? null;
-                $proposed = $invalid ? $value : $this->nativeValueForSuggestion($element, $handle, $value);
+                $proposed = $invalid ? $value : $this->nativeValueForSuggestion($handle, $value);
                 return in_array($handle, ['title', 'slug', 'alt'], true) ? $builder->text($current, $proposed) : $builder->value($current, $proposed);
             }
 
-            $field = null;
-            foreach ($element->getFieldLayout()?->getCustomFields() ?? [] as $candidate) {
-                if ((string)($candidate->layoutElement->uid ?? $candidate->uid) === $uid) {
-                    $field = $candidate;
-                    break;
-                }
-            }
+            $field = $target?->field;
             if ($field === null) {
                 return $builder->auto(null, $value) + ['currentUnavailable' => true];
             }
@@ -438,9 +433,10 @@ class WorkflowRuntimeService extends Component
 
         $uid = (string)($suggestion['targetFieldUid'] ?? '');
         try {
-            if (str_starts_with($uid, '__native__:')) {
-                $handle = substr($uid, strlen('__native__:'));
-                $proposed = $this->nativeValueForSuggestion($element, $handle, $suggestion['value']);
+            $target = AutofillPlugin::getInstance()->getEntryTypeFieldResolverService()->resolveForElement($element, $uid);
+            if ($target?->attribute !== null) {
+                $handle = $target->attribute;
+                $proposed = $this->nativeValueForSuggestion($handle, $suggestion['value']);
                 $current = $element->getAttributes([$handle])[$handle] ?? null;
                 if ($proposed instanceof \DateTimeInterface && $current instanceof \DateTimeInterface) {
                     return $proposed->getTimestamp() === $current->getTimestamp();
@@ -448,12 +444,11 @@ class WorkflowRuntimeService extends Component
                 return $proposed === $current;
             }
 
-            foreach ($element->getFieldLayout()?->getCustomFields() ?? [] as $field) {
-                if ((string)($field->layoutElement->uid ?? $field->uid) === $uid) {
-                    return $this->withActor($actor, fn(): bool =>
-                        AutofillPlugin::getInstance()->getFieldAdapterService()->getBehaviorForField($field)
-                            ?->matchesSavedValue($field, $element, $suggestion['value']) ?? false, $element);
-                }
+            $field = $target?->field;
+            if ($field !== null) {
+                return $this->withActor($actor, fn(): bool =>
+                    AutofillPlugin::getInstance()->getFieldAdapterService()->getBehaviorForField($field)
+                        ?->matchesSavedValue($field, $element, $suggestion['value']) ?? false, $element);
             }
         } catch (Throwable) {
             // An uncertain comparison must leave the suggestion available for review.
@@ -461,12 +456,8 @@ class WorkflowRuntimeService extends Component
         return false;
     }
 
-    private function nativeValueForSuggestion(ElementInterface $element, string $handle, mixed $value): mixed
+    private function nativeValueForSuggestion(string $handle, mixed $value): mixed
     {
-        $allowed = $element instanceof Asset ? ['title', 'alt'] : ['title', 'slug', 'enabled', 'postDate', 'expiryDate'];
-        if (!in_array($handle, $allowed, true)) {
-            throw new RuntimeException('This native property cannot be changed by this workflow.');
-        }
         if (in_array($handle, ['postDate', 'expiryDate'], true)) {
             $date = $value === null || $value === '' ? null : DateTimeHelper::toDateTime($value);
             if ($date === false) throw new RuntimeException('The suggestion is not a valid date.');
@@ -512,9 +503,10 @@ class WorkflowRuntimeService extends Component
             throw new RuntimeException('The suggestion must have a value and target a configured output field.');
         }
         $value = \jtdev\craftautofill\services\ai\SuggestionValueGuard::checked($definition, $element, $uid, $suggestion);
-        if (str_starts_with($uid, '__native__:')) {
-            $handle = substr($uid, strlen('__native__:'));
-            $value = $this->nativeValueForSuggestion($element, $handle, $value);
+        $target = AutofillPlugin::getInstance()->getEntryTypeFieldResolverService()->resolve($definition, $uid, $element);
+        if ($target?->attribute !== null) {
+            $handle = $target->attribute;
+            $value = $this->nativeValueForSuggestion($handle, $value);
             $current = $element->getAttributes([$handle])[$handle] ?? null;
             if (!($row['overrideCurrentValue'] ?? true) && !FieldValuePresence::isEmpty($current, $element)) {
                 throw new RuntimeException('This workflow preserves the existing field value.');
@@ -522,16 +514,9 @@ class WorkflowRuntimeService extends Component
             $element->setAttributes([$handle => $value], false);
             $changedAttribute = $handle;
         } else {
-            $field = AutofillPlugin::getInstance()->getEntryTypeFieldResolverService()->resolveForWorkflow($definition, $uid);
+            $field = $target?->field;
             if ($field === null) {
                 throw new RuntimeException('The configured output field is no longer available.');
-            }
-            $isInLayout = false;
-            foreach ($element->getFieldLayout()?->getCustomFields() ?? [] as $layoutField) {
-                if (($layoutField->layoutElement->uid ?? $layoutField->uid) === $uid) { $isInLayout = true; }
-            }
-            if (!$isInLayout) {
-                throw new RuntimeException('The output field is not part of this content layout.');
             }
             $layoutElement = $field->layoutElement;
             if (!Craft::$app->getRequest()->getIsConsoleRequest() && $layoutElement !== null &&

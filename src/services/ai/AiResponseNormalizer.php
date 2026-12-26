@@ -458,10 +458,6 @@ class AiResponseNormalizer extends Component
 
     private function getCustomField(Workflow $definition, string $fieldUid): ?FieldInterface
     {
-        if ($fieldUid === '' || str_starts_with($fieldUid, '__native__:')) {
-            return null;
-        }
-
         return AutofillPlugin::getInstance()
             ->getEntryTypeFieldResolverService()
             ->resolveForWorkflow($definition, $fieldUid);

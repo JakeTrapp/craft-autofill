@@ -12,7 +12,9 @@ use craft\fields\Assets;
 use craft\helpers\FileHelper;
 use craft\helpers\Image;
 use craft\imagetransforms\ImageTransformer;
+use jtdev\craftautofill\AutofillPlugin;
 use jtdev\craftautofill\models\Workflow;
+use jtdev\craftautofill\services\fields\EntryTypeFieldResolverService;
 use RuntimeException;
 use Throwable;
 
@@ -30,6 +32,7 @@ class AssetInputService
     public function collect(Workflow $definition, ElementInterface $element, bool $includeContents = true, ?User $user = null): array
     {
         $user ??= Craft::$app->getUser()->getIdentity();
+        $resolver = AutofillPlugin::getInstance()->getEntryTypeFieldResolverService();
         $files = [];
         $metadata = [];
         $seenAssetIds = [];
@@ -40,14 +43,13 @@ class AssetInputService
             $uid = trim((string)($row['fieldUid'] ?? ''));
             $options = is_array($row['assets'] ?? null) ? $row['assets'] : [];
             if (!$includeContents) { $options['includeFile'] = false; }
-            if ($uid === '' || $uid === '__asset__:file') {
-                if ($uid === '__asset__:file' && $element instanceof Asset) {
-                    $this->collectAssets($uid, [$element], $options, $files, $metadata, $seenAssetIds, $totalBytes, $user);
-                }
+            $target = $resolver->resolve($definition, $uid, $element);
+            if ($target?->isAssetFile()) {
+                $this->collectAssets($uid, [$element], $options, $files, $metadata, $seenAssetIds, $totalBytes, $user);
                 continue;
             }
 
-            $sourceField = $this->resolveField($element, $uid);
+            $sourceField = $target?->field;
             if (!$sourceField instanceof Assets) {
                 continue;
             }
@@ -72,7 +74,7 @@ class AssetInputService
             $uid = trim((string)($row['targetFieldUid'] ?? ''));
             $options = is_array($row['assets'] ?? null) ? $row['assets'] : [];
             if (!$includeContents) { $options['includeFile'] = false; }
-            $sourceField = $uid !== '' ? $this->resolveField($element, $uid) : null;
+            $sourceField = $resolver->resolve($definition, $uid, $element)?->field;
             if ($element instanceof Asset && !$sourceField instanceof Assets && $options !== []) {
                 $this->collectAssets(
                     $uid !== '' ? $uid : '__asset__:file',
@@ -354,7 +356,7 @@ class AssetInputService
         $field = $asset->getFieldLayout()?->getFieldByHandle($key);
         if ($field !== null && !in_array($key, ['title', 'filename', 'alt', 'altText', 'dateCreated', 'size'], true) && $user !== null) {
             $scope = new \jtdev\craftautofill\models\Workflow(['scope' => 'asset', 'volumeUid' => (string)$asset->getVolume()->uid]);
-            if (!\jtdev\craftautofill\AutofillPlugin::getInstance()->getWorkflowAccess()->canUseField($scope, (string)($field->layoutElement->uid ?? $field->uid), $user, $asset, context: true)) {
+            if (!AutofillPlugin::getInstance()->getWorkflowAccess()->canUseField($scope, EntryTypeFieldResolverService::placementUid($field), $user, $asset, context: true)) {
                 throw new RuntimeException('A required asset metadata field is unavailable to you.');
             }
         }
@@ -400,17 +402,6 @@ class AssetInputService
             }
             if ($value instanceof \Stringable) {
                 return (string)$value;
-            }
-        }
-        return null;
-    }
-
-    private function resolveField(ElementInterface $element, string $uid): ?\craft\base\FieldInterface
-    {
-        foreach ($element->getFieldLayout()?->getCustomFields() ?? [] as $field) {
-            $layoutUid = (string)($field->layoutElement->uid ?? $field->uid ?? '');
-            if ($layoutUid === $uid) {
-                return $field;
             }
         }
         return null;

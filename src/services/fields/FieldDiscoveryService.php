@@ -105,7 +105,7 @@ class FieldDiscoveryService extends Component
         $fieldUid = trim((string)($field->uid ?? ''));
 
         $meta = [
-            'uid' => $layoutElementUid !== '' ? $layoutElementUid : $fieldUid,
+            'uid' => EntryTypeFieldResolverService::placementUid($field),
             'fieldUid' => $fieldUid,
             'layoutElementUid' => $layoutElementUid,
             'handle' => (string)($field->handle ?? ''),

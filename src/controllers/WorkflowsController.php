@@ -14,6 +14,7 @@ use craft\web\Controller;
 use jtdev\craftautofill\AutofillPlugin;
 use jtdev\craftautofill\helpers\ErrorMessage;
 use jtdev\craftautofill\helpers\ModelContextWindow;
+use jtdev\craftautofill\services\fields\EntryTypeFieldResolverService;
 use jtdev\craftautofill\services\fields\adapters\AbstractRelatedElementsFieldAdapter;
 use jtdev\craftautofill\models\Workflow;
 use Throwable;
@@ -347,7 +348,7 @@ class WorkflowsController extends Controller
             if (!$actor->admin && !$actor->can("viewAssets:$volume->uid")) continue;
             $layout = $volume->getFieldLayout();
             foreach ($layout->getCustomFields() as $field) {
-                if (!$access->canUseField($scope, (string)($field->layoutElement->uid ?? $field->uid), $actor)) continue;
+                if (!$access->canUseField($scope, EntryTypeFieldResolverService::placementUid($field), $actor)) continue;
                 $handle = trim((string)$field->handle);
                 if ($handle === '' || isset($seen[$handle])) continue;
                 $options[] = [
@@ -394,7 +395,7 @@ class WorkflowsController extends Controller
         }
         $byUid = [];
         foreach ($layout->getCustomFields() as $field) {
-            $byUid[trim((string)($field->layoutElement->uid ?? '')) ?: (string)$field->uid] = $field;
+            $byUid[EntryTypeFieldResolverService::placementUid($field)] = $field;
         }
         $adapters = AutofillPlugin::getInstance()->getFieldAdapterService();
         foreach ($fields as &$option) {

@@ -18,6 +18,7 @@ use jtdev\craftautofill\AutofillPlugin;
 use jtdev\craftautofill\jobs\RunWorkflowJob;
 use jtdev\craftautofill\models\Workflow;
 use jtdev\craftautofill\records\WorkflowRunRecord;
+use jtdev\craftautofill\services\fields\FieldTarget;
 use jtdev\craftautofill\services\fields\adapters\SeomaticFieldAdapter;
 use RuntimeException;
 use Throwable;
@@ -673,9 +674,10 @@ class WorkflowRunService extends Component
      */
     public function contextFingerprint(Workflow $workflow, ElementInterface $element): string
     {
+        $resolver = AutofillPlugin::getInstance()->getEntryTypeFieldResolverService();
         $parts = [];
         foreach ($workflow->contextRows as $row) {
-            if ($row['enabled'] ?? true) $parts[(string)$row['fieldUid']] = $this->fingerprint($element, (string)$row['fieldUid'], $row['assets'] ?? []);
+            if ($row['enabled'] ?? true) $parts[(string)$row['fieldUid']] = $this->fingerprint($element, $resolver->resolve($workflow, (string)$row['fieldUid'], $element), $row['assets'] ?? []);
         }
         ksort($parts);
         return hash('sha256', Json::encode($parts));
@@ -684,52 +686,54 @@ class WorkflowRunService extends Component
     /** @param string[] $uids Layout element UIDs, `__native__:<attribute>` or `__asset__:file`. */
     public function fieldsFingerprint(ElementInterface $element, array $uids): string
     {
+        $resolver = AutofillPlugin::getInstance()->getEntryTypeFieldResolverService();
         $parts = [];
-        foreach ($uids as $uid) $parts[$uid] = $this->fingerprint($element, $uid, $uid === '__asset__:file' ? ['includeFile' => true] : []);
+        foreach ($uids as $uid) {
+            $target = $resolver->resolveForElement($element, $uid);
+            $parts[$uid] = $this->fingerprint($element, $target, $target?->isAssetFile() ? ['includeFile' => true] : []);
+        }
         ksort($parts);
         return hash('sha256', Json::encode($parts));
     }
 
     private function baseline(Workflow $workflow, ElementInterface $element): array
     {
+        $resolver = AutofillPlugin::getInstance()->getEntryTypeFieldResolverService();
         $result = ['context' => [], 'outputs' => []];
         foreach ($workflow->contextRows as $row) {
-            if ($row['enabled'] ?? true) $result['context'][(string)$row['fieldUid']] = $this->fingerprint($element, (string)$row['fieldUid'], $row['assets'] ?? []);
+            if ($row['enabled'] ?? true) $result['context'][(string)$row['fieldUid']] = $this->fingerprint($element, $resolver->resolve($workflow, (string)$row['fieldUid'], $element), $row['assets'] ?? []);
         }
         foreach ($workflow->rows as $row) {
             if (!($row['enabled'] ?? true)) continue;
             $uid = (string)$row['targetFieldUid'];
-            $result['outputs'][$uid] = $this->fingerprint($element, $uid, $row['assets'] ?? [], output: true);
+            $result['outputs'][$uid] = $this->fingerprint($element, $resolver->resolve($workflow, $uid, $element), $row['assets'] ?? [], output: true);
             if ($row['includeCurrentFieldValue'] ?? true) $result['context'][$uid] = $result['outputs'][$uid];
         }
         return $result;
     }
 
-    private function fingerprint(ElementInterface $element, string $uid, array $assetOptions = [], bool $output = false): string
+    private function fingerprint(ElementInterface $element, ?FieldTarget $target, array $assetOptions = [], bool $output = false): string
     {
-        if ($uid === '__asset__:file') {
+        $value = null;
+        if ($target?->isAssetFile()) {
             $value = $this->assetFingerprint($element, $assetOptions);
-        } elseif (str_starts_with($uid, '__native__:')) {
-            $value = $element->{substr($uid, 11)};
-        } else {
-            $value = null;
-            foreach ($element->getFieldLayout()?->getCustomFields() ?? [] as $field) {
-                if ((string)($field->layoutElement->uid ?? $field->uid) !== $uid) continue;
-                $fieldValue = $element->getFieldValue($field->handle);
-                $value = $field->serializeValue($fieldValue, $element);
-                if ($field instanceof Assets) {
-                    $limit = max(1, min(20, (int)($assetOptions['maxFiles'] ?? 3)));
-                    $assets = $fieldValue instanceof ElementQueryInterface
-                        ? (clone $fieldValue)->limit($limit)->all()
-                        : $fieldValue->take($limit);
-                    $inputs = [];
-                    foreach ($assets as $asset) {
-                        $inputs[] = $this->assetFingerprint($asset, $assetOptions);
-                    }
-                    // The input limit does not constrain which relations an output can replace.
-                    $value = $output ? ['selection' => $value, 'inputs' => $inputs] : $inputs;
+        } elseif ($target?->attribute !== null) {
+            $value = $element->{$target->attribute};
+        } elseif ($target?->field !== null) {
+            $field = $target->field;
+            $fieldValue = $element->getFieldValue($field->handle);
+            $value = $field->serializeValue($fieldValue, $element);
+            if ($field instanceof Assets) {
+                $limit = max(1, min(20, (int)($assetOptions['maxFiles'] ?? 3)));
+                $assets = $fieldValue instanceof ElementQueryInterface
+                    ? (clone $fieldValue)->limit($limit)->all()
+                    : $fieldValue->take($limit);
+                $inputs = [];
+                foreach ($assets as $asset) {
+                    $inputs[] = $this->assetFingerprint($asset, $assetOptions);
                 }
-                break;
+                // The input limit does not constrain which relations an output can replace.
+                $value = $output ? ['selection' => $value, 'inputs' => $inputs] : $inputs;
             }
         }
         return hash('sha256', Json::encode($value));

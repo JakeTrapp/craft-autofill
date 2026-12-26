@@ -361,22 +361,18 @@ class BulkAutofillService extends Component
             return;
         }
 
-        $layoutFields = [];
-        foreach ($entry->getFieldLayout()?->getCustomFields() ?? [] as $layoutField) {
-            $uid = (string)($layoutField->layoutElement->uid ?? $layoutField->uid ?? '');
-            $layoutFields[$uid] = $layoutField;
-        }
+        $resolver = AutofillPlugin::getInstance()->getEntryTypeFieldResolverService();
         foreach ($workflow->rows as $row) {
             if (!is_array($row) || !($row['enabled'] ?? true)) {
                 continue;
             }
             $uid = trim((string)($row['targetFieldUid'] ?? ''));
-            if (str_starts_with($uid, '__native__:')) {
+            $target = $resolver->resolve($workflow, $uid, $entry);
+            if ($target?->attribute !== null) {
                 continue;
             }
-            $layoutField = $layoutFields[$uid] ?? null;
-            $layoutElement = $layoutField?->layoutElement;
-            if ($layoutField === null || !$layoutElement instanceof CustomField) {
+            $layoutElement = $target?->field?->layoutElement;
+            if (!$layoutElement instanceof CustomField) {
                 throw new RuntimeException('You cannot edit one of this workflow’s output fields.');
             }
             $userCondition = $layoutElement->getUserCondition();

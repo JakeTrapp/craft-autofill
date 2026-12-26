@@ -80,9 +80,11 @@ class AutofillFieldConfigBuilder extends Component
             }
         }
 
-        foreach ($this->layoutFields($definition) as $uid => $layoutField) {
-            if (!isset($rowPromptConfigByUid[$uid]) && !isset($contextUids[$uid])) continue;
-            $adapter = $adapterService->getAdapterForField($layoutField);
+        $resolver = AutofillPlugin::getInstance()->getEntryTypeFieldResolverService();
+        foreach (array_keys($rowPromptConfigByUid + $contextUids) as $uid) {
+            $uid = (string)$uid;
+            $layoutField = $resolver->resolveForWorkflow($definition, $uid);
+            $adapter = $layoutField === null ? null : $adapterService->getAdapterForField($layoutField);
             if ($adapter === null) {
                 continue;
             }
@@ -162,19 +164,20 @@ class AutofillFieldConfigBuilder extends Component
         // Refuses the save when an asset the workflow reads is no longer available to this user.
         (new AssetInputService())->collect($definition, $element, false);
 
-        $contract = $this->nativeContract($uid, $element);
-        if ($contract !== null) {
-            $handle = substr($uid, strlen('__native__:'));
+        // Without the element: a definition with no layout of its own can't save to a field.
+        $target = AutofillPlugin::getInstance()->getEntryTypeFieldResolverService()->resolve($definition, $uid);
+        if ($target?->attribute !== null) {
+            $handle = $target->attribute;
             return [
                 'field' => null,
                 'row' => $row,
-                'contract' => $contract,
+                'contract' => $this->nativeContract($uid, $element) ?? [],
                 'currentValue' => null,
                 'hasCurrentValue' => in_array($handle, $this->nativeHandles($element), true) && !FieldValuePresence::isEmpty($element->{$handle}, $element),
             ];
         }
 
-        $field = $this->layoutFields($definition)[$uid] ?? null;
+        $field = $target?->field;
         $adapter = $field === null ? null : AutofillPlugin::getInstance()->getFieldAdapterService()->getAdapterForField($field);
         if ($adapter === null) {
             return null;
@@ -187,25 +190,6 @@ class AutofillFieldConfigBuilder extends Component
             'currentValue' => $this->retainedTitles($adapter, $current, $row),
             'hasCurrentValue' => !FieldValuePresence::isEmpty($current, $element, $field),
         ];
-    }
-
-    /** @return array<string, FieldInterface> The custom fields in the workflow's layout, by layout UID. */
-    private function layoutFields(Workflow $definition): array
-    {
-        $scope = match (true) {
-            $definition->volumeUid !== '' => Craft::$app->getVolumes()->getVolumeByUid($definition->volumeUid),
-            $definition->entryTypeUid !== '' => Craft::$app->getEntries()->getEntryTypeByUid($definition->entryTypeUid),
-            default => null,
-        };
-
-        $fields = [];
-        foreach ($scope?->getFieldLayout()->getCustomFields() ?? [] as $field) {
-            $uid = trim((string)($field->layoutElement->uid ?? '')) ?: trim((string)($field->uid ?? ''));
-            if ($uid !== '') {
-                $fields[$uid] = $field;
-            }
-        }
-        return $fields;
     }
 
     /** @return array<string, string>|null Null when the UID isn't a native property of this kind of element. */

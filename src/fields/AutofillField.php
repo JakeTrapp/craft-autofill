@@ -627,10 +627,6 @@ class AutofillField extends Field
 
     private function isFieldUidAvailableInLiteVersion(string $fieldUid): bool
     {
-        if (str_starts_with($fieldUid, '__native__:')) {
-            return true;
-        }
-
         $field = AutofillPlugin::getInstance()
             ->getEntryTypeFieldResolverService()
             ->resolveByEntryTypeUid($this->entryTypeUid, $fieldUid);

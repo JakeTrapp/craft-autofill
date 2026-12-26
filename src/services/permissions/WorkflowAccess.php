@@ -11,7 +11,9 @@ use craft\elements\Asset;
 use craft\elements\Entry;
 use craft\elements\User;
 use craft\models\FieldLayout;
+use jtdev\craftautofill\AutofillPlugin;
 use jtdev\craftautofill\models\Workflow;
+use jtdev\craftautofill\services\fields\EntryTypeFieldResolverService;
 use RuntimeException;
 
 /** Workflow sharing never replaces Craft's content and field authorization. */
@@ -181,47 +183,43 @@ class WorkflowAccess extends Component
     public function canUseField(Workflow $workflow, string $uid, User $user, ?ElementInterface $element = null, bool $write = false, bool $context = false): bool
     {
         if ($context && $write) throw new \InvalidArgumentException('Context reads cannot also be writes.');
-        if (str_starts_with($uid, '__native__:')) {
-            $native = substr($uid, 11);
+        $target = AutofillPlugin::getInstance()->getEntryTypeFieldResolverService()->resolve($workflow, $uid, $element);
+        if ($target === null) return false;
+        if ($target->isAssetFile()) return !$write;
+        if ($target->attribute !== null) {
             // Craft 5 authorizes canonical and draft saves through the target element.
             // Do not invent a separate publishing permission that Craft does not expose.
-            if ($write && $element !== null && !Craft::$app->getElements()->canSave($element, $user)) return false;
-            return in_array($native, $workflow->scope === 'asset' ? ['title', 'alt'] : ['title', 'slug', 'enabled', 'postDate', 'expiryDate'], true);
+            return !$write || $element === null || Craft::$app->getElements()->canSave($element, $user);
         }
-        if ($uid === '__asset__:file') return !$write && $workflow->scope === 'asset';
-        $layout = $element?->getFieldLayout() ?? ($workflow->scope === 'asset'
-            ? Craft::$app->getVolumes()->getVolumeByUid($workflow->volumeUid)?->getFieldLayout()
-            : Craft::$app->getEntries()->getEntryTypeByUid($workflow->entryTypeUid)?->getFieldLayout());
-        if ($layout === null) return false;
-        $fields = $element === null || $context ? $layout->getCustomFields() : $this->visibleCustomFields($layout, $element, $user);
-        foreach ($fields as $field) {
-            if ((string)($field->layoutElement->uid ?? $field->uid) !== $uid) continue;
-            $layoutElement = $field->layoutElement;
-            if ($layoutElement === null) return true;
-            // Without an element (settings screens), administrators see every field. A context read on real
-            // content checks user conditions for everyone, the same way Craft's own form does for that user.
-            if ($element === null || $context) {
-                if ($element === null && $user->admin) return true;
-                $condition = $layoutElement->getUserCondition();
-                if ($condition !== null && !$condition->matchElement($user)) return false;
-                foreach ($layout->getTabs() as $tab) {
-                    if (!in_array($layoutElement, $tab->getElements(), true)) continue;
-                    $condition = $tab->getUserCondition();
-                    if ($condition !== null && !$condition->matchElement($user)) return false;
-                    break;
-                }
-            }
-            if ($write && method_exists($layoutElement, 'getEditCondition')) {
-                $condition = $layoutElement->getEditCondition();
-                if ($condition !== null && !$condition->matchElement($user)) return false;
-            }
-            if ($write && $element !== null && method_exists($layoutElement, 'getElementEditCondition')) {
-                $condition = $layoutElement->getElementEditCondition();
-                if ($condition !== null && !$condition->matchElement($element)) return false;
-            }
-            return true;
+        $layoutElement = $target->field->layoutElement;
+        if ($element !== null && !$context) {
+            $placement = EntryTypeFieldResolverService::placementUid($target->field);
+            $visible = array_map(EntryTypeFieldResolverService::placementUid(...), $this->visibleCustomFields($element->getFieldLayout(), $element, $user));
+            if (!in_array($placement, $visible, true)) return false;
         }
-        return false;
+        if ($layoutElement === null) return true;
+        // Without an element (settings screens), administrators see every field. A context read on real
+        // content checks user conditions for everyone, the same way Craft's own form does for that user.
+        if ($element === null || $context) {
+            if ($element === null && $user->admin) return true;
+            $condition = $layoutElement->getUserCondition();
+            if ($condition !== null && !$condition->matchElement($user)) return false;
+            foreach ($layoutElement->getLayout()->getTabs() as $tab) {
+                if (!in_array($layoutElement, $tab->getElements(), true)) continue;
+                $condition = $tab->getUserCondition();
+                if ($condition !== null && !$condition->matchElement($user)) return false;
+                break;
+            }
+        }
+        if ($write && method_exists($layoutElement, 'getEditCondition')) {
+            $condition = $layoutElement->getEditCondition();
+            if ($condition !== null && !$condition->matchElement($user)) return false;
+        }
+        if ($write && $element !== null && method_exists($layoutElement, 'getElementEditCondition')) {
+            $condition = $layoutElement->getElementEditCondition();
+            if ($condition !== null && !$condition->matchElement($element)) return false;
+        }
+        return true;
     }
 
     private function visibleCustomFields(FieldLayout $layout, ElementInterface $element, User $user): array

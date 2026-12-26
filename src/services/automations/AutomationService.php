@@ -31,6 +31,7 @@ use jtdev\craftautofill\models\Workflow;
 use jtdev\craftautofill\records\AutomationRecord;
 use jtdev\craftautofill\records\AutomationStateRecord;
 use jtdev\craftautofill\records\WorkflowRunRecord;
+use jtdev\craftautofill\services\fields\EntryTypeFieldResolverService;
 use jtdev\craftautofill\services\workflows\WorkflowRuntimeService;
 use RuntimeException;
 use Throwable;
@@ -380,7 +381,7 @@ class AutomationService extends Component
             $fields[] = ['uid' => $uid, 'name' => $name, 'context' => isset($context[$uid])];
         }
         foreach ($this->fieldLayout($workflow)?->getCustomFields() ?? [] as $field) {
-            $uid = (string)($field->layoutElement->uid ?? $field->uid);
+            $uid = EntryTypeFieldResolverService::placementUid($field);
             $name = trim((string)($field->layoutElement?->label() ?? '')) ?: (string)$field->name;
             $fields[] = ['uid' => $uid, 'name' => $name, 'context' => isset($context[$uid])];
         }
@@ -1166,23 +1167,20 @@ class AutomationService extends Component
 
     private function hasDirtyField(ElementInterface $element, array $uids): bool
     {
+        $resolver = AutofillPlugin::getInstance()->getEntryTypeFieldResolverService();
         foreach ($uids as $uid) {
-            if ($uid === '__asset__:file') {
+            $target = $resolver->resolveForElement($element, (string)$uid);
+            if ($target === null) {
+                continue;
+            }
+            if ($target->isAssetFile()) {
                 if ($element instanceof Asset && $element->getScenario() === Asset::SCENARIO_REPLACE) {
                     return true;
                 }
                 continue;
             }
-            if (str_starts_with($uid, '__native__:')) {
-                if ($element->isAttributeDirty(substr($uid, 11))) {
-                    return true;
-                }
-                continue;
-            }
-            foreach ($element->getFieldLayout()?->getCustomFields() ?? [] as $field) {
-                if ((string)($field->layoutElement->uid ?? $field->uid) === $uid && $element->isFieldDirty($field->handle)) {
-                    return true;
-                }
+            if ($target->field !== null ? $element->isFieldDirty($target->field->handle) : $element->isAttributeDirty($target->attribute)) {
+                return true;
             }
         }
         return false;
