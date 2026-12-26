@@ -6,13 +6,14 @@ namespace jtdev\craftautofill\services\ai;
 
 use Craft;
 use craft\base\Component;
+use craft\base\ElementInterface;
 use craft\base\FieldInterface;
 use craft\fields\BaseRelationField;
 use craft\fields\Table as TableField;
 use craft\helpers\Cp;
 use craft\helpers\Json;
 use jtdev\craftautofill\AutofillPlugin;
-use jtdev\craftautofill\fields\AutofillField;
+use jtdev\craftautofill\models\Workflow;
 use jtdev\craftautofill\models\ai\AiGenerationRequest;
 use jtdev\craftautofill\models\ai\AiGenerationResult;
 use jtdev\craftautofill\services\fields\adapters\AbstractRelatedElementsFieldAdapter;
@@ -32,20 +33,18 @@ class AiResponseNormalizer extends Component
         $this->fieldConfigBuilder ??= new AutofillFieldConfigBuilder();
     }
 
-    public ?AutofillField $definitionOverride = null;
-
     public function normalizeForElement(
         string $rawResponse,
-        AutofillField $definition,
-        \craft\base\ElementInterface $element,
+        Workflow $definition,
+        ElementInterface $element,
         bool $fromModel = false,
     ): AiGenerationResult {
-        $normalizer = clone $this;
-        $normalizer->definitionOverride = $definition;
-        $normalizer->fieldConfigBuilder = clone $this->fieldConfigBuilder;
-        $normalizer->fieldConfigBuilder->definitionOverride = $definition;
-        $normalizer->fieldConfigBuilder->elementOverride = $element;
-        return $normalizer->normalizeAutofillResponse($rawResponse, 0, (int)$element->id, $element->siteId, $fromModel);
+        return $this->normalizeWithConfig(
+            $rawResponse,
+            fn(): array => [$definition, $this->fieldConfigBuilder->buildForElement($definition, $element)],
+            $element,
+            $fromModel,
+        );
     }
 
     public function normalize(array $rawResponse, AiGenerationRequest $request): AiGenerationResult
@@ -94,27 +93,39 @@ class AiResponseNormalizer extends Component
         bool $fromModel = false,
     ): AiGenerationResult
     {
-        // Relation suggestions are matched against the field's selection condition for this element.
-        $element = $this->fieldConfigBuilder->elementOverride
-            ?? ($entryId ? Craft::$app->getElements()->getElementById($entryId, null, $siteId) : null);
-        return \jtdev\craftautofill\services\fields\adapters\AbstractRelatedElementsFieldAdapter::withReferenceElement(
-            $element,
-            fn(): AiGenerationResult => $this->normalizeAutofillResponseForElement($rawResponse, $fieldId, $entryId, $siteId, $fromModel),
+        return $this->normalizeWithConfig(
+            $rawResponse,
+            fn(): array => [
+                $this->fieldConfigBuilder->definitionForFieldId($fieldId),
+                $this->fieldConfigBuilder->buildFromFieldId($fieldId, $entryId, $siteId),
+            ],
+            $entryId ? Craft::$app->getElements()->getElementById($entryId, null, $siteId) : null,
+            $fromModel,
         );
     }
 
-    private function normalizeAutofillResponseForElement(
+    /**
+     * @param callable(): array{Workflow, array<string, mixed>} $load Loads the definition and its field configuration
+     * once the response has parsed, so a loading failure is reported as an unsuccessful result.
+     */
+    private function normalizeWithConfig(
         string $rawResponse,
-        int $fieldId,
-        ?int $entryId,
-        ?int $siteId,
+        callable $load,
+        ?ElementInterface $element,
         bool $fromModel,
-    ): AiGenerationResult
+    ): AiGenerationResult {
+        // Relation suggestions are matched against the field's selection condition for this element.
+        return AbstractRelatedElementsFieldAdapter::withReferenceElement(
+            $element,
+            fn(): AiGenerationResult => $this->normalizeLoadedResponse($rawResponse, $load, $fromModel),
+        );
+    }
+
+    private function normalizeLoadedResponse(string $rawResponse, callable $load, bool $fromModel): AiGenerationResult
     {
         try {
             $parsed = $this->parseSuggestionJson($rawResponse);
-            $config = $this->fieldConfigBuilder->buildFromFieldId($fieldId, $entryId, $siteId);
-            $autofillField = $this->resolveAutofillField($fieldId);
+            [$definition, $config] = $load();
         } catch (InvalidArgumentException $exception) {
             return new AiGenerationResult([
                 'success' => false,
@@ -174,7 +185,7 @@ class AiResponseNormalizer extends Component
             }
 
             if ($fromModel && $validationErrors === [] && in_array($adapterKey, ['categories', 'tags', 'entries'], true)) {
-                $pruned = $this->pruneRelatedTitles($autofillField, $targetFieldUid, $rawValue);
+                $pruned = $this->pruneRelatedTitles($definition, $targetFieldUid, $rawValue);
                 if ($pruned !== null) {
                     $droppedRelatedTitles[] = [
                         'fieldName' => $displayFieldName,
@@ -188,18 +199,18 @@ class AiResponseNormalizer extends Component
                 }
             }
 
-            $value = $this->normalizeSuggestionValue($autofillField, $targetFieldUid, $rawValue, $fieldContract);
-            $value = $this->forceCurrentRelatedValues($autofillField, $targetFieldUid, $value, $currentValue, $relatedConfig, $adapterKey);
+            $value = $this->normalizeSuggestionValue($definition, $targetFieldUid, $rawValue, $fieldContract);
+            $value = $this->forceCurrentRelatedValues($definition, $targetFieldUid, $value, $currentValue, $relatedConfig, $adapterKey);
             $validationErrors = array_merge(
                 $validationErrors,
-                $this->validateSuggestionValue($autofillField, $targetFieldUid, $rawValue, $value, $fieldContract)
+                $this->validateSuggestionValue($definition, $targetFieldUid, $rawValue, $value, $fieldContract)
             );
             if ($hasRawValue && $hasCurrentValue && $this->isEmptySuggestion($rawValue, $value, $adapterKey)) {
                 $validationErrors[] = 'An empty suggestion cannot erase existing content.';
             }
             [$displayValue, $displayValueIsLabel] = $this->resolveDisplayValue($value, $fieldContract);
             $reviewEditor = $this->buildReviewEditorPayload(
-                $autofillField,
+                $definition,
                 $targetFieldUid,
                 $value,
                 $fieldContract,
@@ -233,7 +244,7 @@ class AiResponseNormalizer extends Component
         ]);
     }
 
-    private function pruneRelatedTitles(?AutofillField $definition, string $uid, mixed $value): ?array
+    private function pruneRelatedTitles(Workflow $definition, string $uid, mixed $value): ?array
     {
         $field = $this->getCustomField($definition, $uid);
         if (!$field instanceof FieldInterface) {
@@ -451,13 +462,13 @@ class AiResponseNormalizer extends Component
         return $orderedTargetFields[$index] ?? null;
     }
 
-    private function normalizeSuggestionValue(?AutofillField $autofillField, string $fieldUid, mixed $value, array $fieldContract): mixed
+    private function normalizeSuggestionValue(Workflow $definition, string $fieldUid, mixed $value, array $fieldContract): mixed
     {
         if ($fieldUid === '') {
             return $this->normalizeUnmatchedSuggestionValue($value);
         }
 
-        $field = $this->getCustomField($autofillField, $fieldUid);
+        $field = $this->getCustomField($definition, $fieldUid);
         if ($field instanceof FieldInterface) {
             $adapter = AutofillPlugin::getInstance()->getFieldAdapterService()->getAdapterForField($field);
             if ($adapter !== null) {
@@ -476,7 +487,7 @@ class AiResponseNormalizer extends Component
     }
 
     private function forceCurrentRelatedValues(
-        ?AutofillField $autofillField,
+        Workflow $definition,
         string $fieldUid,
         mixed $normalizedValue,
         mixed $currentValue,
@@ -512,7 +523,7 @@ class AiResponseNormalizer extends Component
             }
         }
 
-        $field = $this->getCustomField($autofillField, $fieldUid);
+        $field = $this->getCustomField($definition, $fieldUid);
         if ($field instanceof BaseRelationField && is_numeric($field->maxRelations) && (int)$field->maxRelations > 0) {
             return array_slice($merged, 0, (int)$field->maxRelations);
         }
@@ -541,10 +552,10 @@ class AiResponseNormalizer extends Component
     /**
      * @return string[]
      */
-    private function validateSuggestionValue(?AutofillField $autofillField, string $fieldUid, mixed $rawValue, mixed $normalizedValue, array $fieldContract): array
+    private function validateSuggestionValue(Workflow $definition, string $fieldUid, mixed $rawValue, mixed $normalizedValue, array $fieldContract): array
     {
         $errors = [];
-        $field = $this->getCustomField($autofillField, $fieldUid);
+        $field = $this->getCustomField($definition, $fieldUid);
 
         if ($field instanceof FieldInterface) {
             $adapter = AutofillPlugin::getInstance()->getFieldAdapterService()->getAdapterForField($field);
@@ -571,7 +582,7 @@ class AiResponseNormalizer extends Component
      * @return array<string, mixed>
      */
     private function buildReviewEditorPayload(
-        ?AutofillField $autofillField,
+        Workflow $definition,
         string $fieldUid,
         mixed $normalizedValue,
         array $fieldContract,
@@ -667,7 +678,7 @@ class AiResponseNormalizer extends Component
         }
 
         if ($adapterKey === 'table') {
-            return $this->buildTableReviewEditorPayload($autofillField, $fieldUid, $normalizedValue, $fieldContract);
+            return $this->buildTableReviewEditorPayload($definition, $fieldUid, $normalizedValue, $fieldContract);
         }
 
         if ($adapterKey === 'range') {
@@ -719,10 +730,10 @@ class AiResponseNormalizer extends Component
     /**
      * @return array<string, mixed>
      */
-    private function buildTableReviewEditorPayload(?AutofillField $autofillField, string $fieldUid, mixed $normalizedValue, array $fieldContract): array
+    private function buildTableReviewEditorPayload(Workflow $definition, string $fieldUid, mixed $normalizedValue, array $fieldContract): array
     {
         $previewHtml = '';
-        $field = $this->getCustomField($autofillField, $fieldUid);
+        $field = $this->getCustomField($definition, $fieldUid);
 
         if ($field instanceof TableField) {
             $previewHtml = $this->tablePreviewHtmlForValue($field, $normalizedValue);
@@ -817,29 +828,15 @@ class AiResponseNormalizer extends Component
         return [$normalizedValue, false];
     }
 
-    private function getCustomField(?AutofillField $autofillField, string $fieldUid): ?FieldInterface
+    private function getCustomField(Workflow $definition, string $fieldUid): ?FieldInterface
     {
         if ($fieldUid === '' || str_starts_with($fieldUid, '__native__:')) {
             return null;
         }
 
-        if (!$autofillField instanceof AutofillField) {
-            return null;
-        }
-
         return AutofillPlugin::getInstance()
             ->getEntryTypeFieldResolverService()
-            ->resolveForAutofillField($autofillField, $fieldUid);
-    }
-
-    private function resolveAutofillField(int $fieldId): ?AutofillField
-    {
-        $field = $this->definitionOverride ?? Craft::$app->getFields()->getFieldById($fieldId);
-        if ($field instanceof AutofillField && $this->definitionOverride === null && $field->workflowHandle !== '') {
-            $workflow = AutofillPlugin::getInstance()->getWorkflowService()->resolveForField($field);
-            return $workflow ? AutofillPlugin::getInstance()->getWorkflowService()->asField($workflow) : null;
-        }
-        return $field instanceof AutofillField ? $field : null;
+            ->resolveForWorkflow($definition, $fieldUid);
     }
 
     private function normalizeByContract(mixed $value, array $fieldContract): mixed

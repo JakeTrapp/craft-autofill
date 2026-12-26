@@ -144,7 +144,7 @@ class AutofillField extends Field
             $actor = Craft::$app->getUser()->getIdentity();
             if ($actor === null && !Craft::$app->getRequest()->getIsConsoleRequest()) return '';
             if ($actor !== null && !AutofillPlugin::getInstance()->getWorkflowAccess()->canSeeLauncher($workflow, $actor)) return '';
-            $field = AutofillPlugin::getInstance()->getWorkflowService()->asField($workflow);
+            $field = AutofillPlugin::getInstance()->getWorkflowService()->launcherField($workflow);
             $field->id = $this->id;
             $field->uid = $this->uid;
             $field->handle = $this->handle;

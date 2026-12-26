@@ -20,7 +20,6 @@ use jtdev\craftautofill\models\Workflow;
 use jtdev\craftautofill\models\ai\AiGenerationRequest;
 use jtdev\craftautofill\models\ai\AiGenerationResult;
 use jtdev\craftautofill\models\ai\AiModelConfig;
-use jtdev\craftautofill\services\ai\AutofillFieldConfigBuilder;
 use jtdev\craftautofill\services\assets\AssetInputService;
 use jtdev\craftautofill\services\fields\FieldValuePresence;
 use jtdev\craftautofill\services\fields\adapters\SeomaticFieldAdapter;
@@ -34,6 +33,7 @@ class WorkflowRuntimeService extends Component
     /** Greater than zero while Autofill is saving an applied result. */
     public static int $applying = 0;
 
+    /** @return array{Workflow, Entry|Asset} */
     public function resolve(string $handle, int $elementId, ?int $siteId = null): array
     {
         $workflow = AutofillPlugin::getInstance()->getWorkflowService()->getByHandle($handle);
@@ -49,10 +49,10 @@ class WorkflowRuntimeService extends Component
         $actor = Craft::$app->getUser()->getIdentity();
         if ($actor !== null) AutofillPlugin::getInstance()->getWorkflowAccess()->assertCanRun($workflow, $element, $actor);
         elseif (!Craft::$app->getRequest()->getIsConsoleRequest()) throw new RuntimeException('Sign in to run workflows.');
-        return [$workflow, AutofillPlugin::getInstance()->getWorkflowService()->asField($workflow), $element];
+        return [$workflow, $element];
     }
 
-    /** @return array{AutofillField, Entry}|null The authorized definition and saved entry, when provided. */
+    /** @return array{Workflow, Entry}|null The authorized definition and saved entry, when provided. */
     public function authorizeField(int $fieldId, ?int $elementId, ?int $siteId): ?array
     {
         $field = Craft::$app->getFields()->getFieldById($fieldId);
@@ -71,18 +71,17 @@ class WorkflowRuntimeService extends Component
         }
         $this->assertCanSave($element);
         $actor = Craft::$app->getUser()->getIdentity();
+        $workflow = AutofillPlugin::getInstance()->getWorkflowService()->resolveForField($field)
+            ?? throw new RuntimeException('This workflow is unavailable.');
         if ($field->workflowHandle !== '') {
-            $workflow = AutofillPlugin::getInstance()->getWorkflowService()->getByHandle($field->workflowHandle);
-            if ($workflow === null) { throw new RuntimeException('This workflow is unavailable.'); }
             $this->assertScope($workflow, $element);
             if ($actor !== null) {
                 AutofillPlugin::getInstance()->getWorkflowAccess()->assertCanRun($workflow, $element, $actor);
             }
-            $field = AutofillPlugin::getInstance()->getWorkflowService()->asField($workflow);
         } elseif ($field->entryTypeUid !== (string)$element->getType()->uid) {
             throw new RuntimeException('This workflow does not support this entry type.');
         }
-        return [$actor !== null ? $this->definitionForActor($field, $element, $actor) : $field, $element];
+        return [$actor !== null ? $this->definitionForActor($workflow, $element, $actor) : $workflow, $element];
     }
 
     public function assertScope(Workflow $workflow, ElementInterface $element): void
@@ -109,7 +108,7 @@ class WorkflowRuntimeService extends Component
         }
     }
 
-    public function preview(AutofillField $definition, ElementInterface $element, string $userPrompt, ?User $actor = null): string
+    public function preview(Workflow $definition, ElementInterface $element, string $userPrompt, ?User $actor = null): string
     {
         $actor ??= Craft::$app->getUser()->getIdentity();
         if ($actor !== null) $definition = $this->definitionForActor($definition, $element, $actor);
@@ -117,7 +116,7 @@ class WorkflowRuntimeService extends Component
     }
 
     public function generate(
-        AutofillField $definition,
+        Workflow $definition,
         ElementInterface $element,
         string $userPrompt,
         ?User $actor = null,
@@ -127,7 +126,7 @@ class WorkflowRuntimeService extends Component
     }
 
     private function generateForActor(
-        AutofillField $definition,
+        Workflow $definition,
         ElementInterface $element,
         string $userPrompt,
         ?User $actor,
@@ -139,13 +138,13 @@ class WorkflowRuntimeService extends Component
         $prompt = $this->preview($definition, $element, $userPrompt, $actor);
         $inputs = (new AssetInputService())->collect($definition, $element, true, $actor);
         $request = $plugin->getAiService()->promptBuilder->buildGenerationRequest('', $prompt, $model, [
-            'workflowHandle' => $definition->workflowHandle,
+            'workflowHandle' => $definition->handle,
             'elementId' => (int)$element->id,
             'elementType' => $element instanceof Asset ? 'asset' : 'entry',
         ]);
         $sourceFieldId = null;
         foreach (Craft::$app->getFields()->getAllFields() as $sourceField) {
-            if ($sourceField instanceof AutofillField && $sourceField->workflowHandle === $definition->workflowHandle) {
+            if ($sourceField instanceof AutofillField && $sourceField->workflowHandle === $definition->handle) {
                 $sourceFieldId = (int)$sourceField->id;
                 break;
             }
@@ -217,7 +216,7 @@ class WorkflowRuntimeService extends Component
         AiModelConfig $model,
         string $prompt,
         array $logContext,
-        AutofillField $definition,
+        Workflow $definition,
         ElementInterface $element,
     ): array {
         $plugin = AutofillPlugin::getInstance();
@@ -264,7 +263,7 @@ class WorkflowRuntimeService extends Component
         }
     }
 
-    public function modelForDefinition(AutofillField $definition): AiModelConfig
+    public function modelForDefinition(Workflow $definition): AiModelConfig
     {
         foreach (AutofillPlugin::getInstance()->getSettings()->modelConfigs as $row) {
             if (!($row['enabled'] ?? false)) {
@@ -294,27 +293,68 @@ class WorkflowRuntimeService extends Component
         finally { $session->setIdentity($previous); }
     }
 
-    private function definitionForActor(AutofillField $definition, ElementInterface $element, User $actor): AutofillField
+    /**
+     * The part of a workflow this actor may run on this content. Context fields are optional: one the actor
+     * can't read (user or tab user condition, linked item or asset they can't view) is left out and the run
+     * goes ahead without it. Content conditions don't hide context; see WorkflowAccess::canUseField().
+     * Output fields keep Craft's full visibility and edit checks.
+     */
+    public function definitionForActor(Workflow $workflow, ElementInterface $element, User $actor): Workflow
     {
-        $workflow = new Workflow([
-            'scope' => $definition->scope, 'entryTypeUid' => $definition->entryTypeUid, 'volumeUid' => $definition->volumeUid,
-            'rows' => $definition->rows, 'contextRows' => $definition->contextRows,
-        ]);
-        $allowed = AutofillPlugin::getInstance()->getWorkflowRunService()->definitionForActor($workflow, $element, $actor);
-        $definition = clone $definition;
-        $definition->rows = $allowed->rows;
-        $definition->contextRows = $allowed->contextRows;
+        $definition = clone $workflow;
+        $access = AutofillPlugin::getInstance()->getWorkflowAccess();
+        $assets = new AssetInputService();
+        $definition->rows = array_values(array_filter($definition->rows, static fn(array $row): bool =>
+            ($row['enabled'] ?? true) && $access->canUseField($workflow, (string)($row['targetFieldUid'] ?? ''), $actor, $element, true)));
+        if ($definition->rows === []) throw new RuntimeException('No output fields are available to you.');
+        $layoutFields = [];
+        foreach ($element->getFieldLayout()?->getCustomFields() ?? [] as $field) $layoutFields[(string)($field->layoutElement->uid ?? $field->uid)] = $field;
+        $definition->contextRows = array_values(array_filter($definition->contextRows, function(array $row) use ($workflow, $definition, $element, $actor, $access, $assets, $layoutFields): bool {
+            if (!($row['enabled'] ?? true)) return false;
+            $uid = (string)($row['fieldUid'] ?? '');
+            if (!$access->canUseField($workflow, $uid, $actor, $element, context: true)) return false;
+            if (isset($layoutFields[$uid]) && !$this->canViewLinkedValue($element, $layoutFields[$uid], $actor)) return false;
+            // Asset context is checked on its own, so one unavailable asset field only drops that field.
+            $probe = clone $definition;
+            $probe->rows = [];
+            $probe->contextRows = [$row];
+            try {
+                $assets->collect($probe, $element, false, $actor);
+            } catch (RuntimeException) {
+                return false;
+            }
+            return true;
+        }));
+        foreach ($definition->rows as $row) {
+            if (!(($row['includeCurrentFieldValue'] ?? true) || ($row['related']['forceUseCurrentValues'] ?? false))) continue;
+            $field = $layoutFields[(string)$row['targetFieldUid']] ?? null;
+            if ($field !== null && !$this->canViewLinkedValue($element, $field, $actor)) throw new RuntimeException('A linked context item is unavailable to you.');
+        }
+        $assets->collect($definition, $element, false, $actor);
         return $definition;
     }
 
-    public function normalize(string $raw, AutofillField $definition, ElementInterface $element): array
+    /**
+     * Relations already on the entry are visible to the editor in the field itself, so they are usable
+     * context without Elements::canView() on each target. Asset file contents are checked by
+     * AssetInputService::collect(). Link targets keep the check (see RelatedElementAccess).
+     */
+    private function canViewLinkedValue(ElementInterface $element, FieldInterface $field, User $actor): bool
+    {
+        $value = $element->getFieldValue((string)$field->handle);
+        if (!$value instanceof \craft\fields\data\LinkData) return true;
+        $related = $value->getElement();
+        return !$related || Craft::$app->getElements()->canView($related, $actor);
+    }
+
+    public function normalize(string $raw, Workflow $definition, ElementInterface $element): array
     {
         return $this->normalizeResult($raw, $definition, $element)->suggestions;
     }
 
     private function normalizeResult(
         string $raw,
-        AutofillField $definition,
+        Workflow $definition,
         ElementInterface $element,
         bool $fromModel = false,
     ): AiGenerationResult
@@ -328,7 +368,7 @@ class WorkflowRuntimeService extends Component
         return $result;
     }
 
-    public function normalizePreview(string $raw, AutofillField $definition, ElementInterface $element): array
+    public function normalizePreview(string $raw, Workflow $definition, ElementInterface $element): array
     {
         $suggestions = $this->normalize($raw, $definition, $element);
         foreach ($suggestions as &$suggestion) {
@@ -338,7 +378,7 @@ class WorkflowRuntimeService extends Component
         return $suggestions;
     }
 
-    public function apply(AutofillField $definition, ElementInterface $element, array $suggestion, ?User $actor = null): array
+    public function apply(Workflow $definition, ElementInterface $element, array $suggestion, ?User $actor = null): array
     {
         return $this->withActor($actor, fn(): array => $this->applyForActor($definition, $element, $suggestion, $actor), $element);
     }
@@ -505,14 +545,13 @@ class WorkflowRuntimeService extends Component
         return $value === null ? null : trim((string)$value);
     }
 
-    private function applyForActor(AutofillField $definition, ElementInterface $element, array $suggestion, ?User $actor = null): array
+    private function applyForActor(Workflow $definition, ElementInterface $element, array $suggestion, ?User $actor = null): array
     {
         if ($actor !== null) {
             if (!Craft::$app->getElements()->canView($element, $actor) || !Craft::$app->getElements()->canSave($element, $actor)) {
                 throw new RuntimeException('You do not have permission to change this content.');
             }
-            $workflow = new Workflow(['scope' => $definition->scope, 'entryTypeUid' => $definition->entryTypeUid, 'volumeUid' => $definition->volumeUid]);
-            if (!AutofillPlugin::getInstance()->getWorkflowAccess()->canUseField($workflow, (string)($suggestion['targetFieldUid'] ?? ''), $actor, $element, true)) {
+            if (!AutofillPlugin::getInstance()->getWorkflowAccess()->canUseField($definition, (string)($suggestion['targetFieldUid'] ?? ''), $actor, $element, true)) {
                 throw new RuntimeException('You cannot edit this output field.');
             }
         } else {
@@ -521,9 +560,9 @@ class WorkflowRuntimeService extends Component
             if ($actor !== null) {
                 $access = AutofillPlugin::getInstance()->getWorkflowAccess();
                 if (!$access->can($actor, 'review')) throw new RuntimeException('You do not have permission to apply suggestions.');
-                $workflow = AutofillPlugin::getInstance()->getWorkflowService()->getByHandle($definition->workflowHandle);
+                $workflow = AutofillPlugin::getInstance()->getWorkflowService()->getByHandle($definition->handle);
                 if ($workflow !== null && !$access->isSharedWith($workflow, $actor)) throw new RuntimeException('This workflow is unavailable.');
-                if (!$access->canUseField($workflow ?? new Workflow(['scope' => $definition->scope, 'entryTypeUid' => $definition->entryTypeUid, 'volumeUid' => $definition->volumeUid]), (string)($suggestion['targetFieldUid'] ?? ''), $actor, $element, true)) throw new RuntimeException('You cannot edit this output field.');
+                if (!$access->canUseField($workflow ?? $definition, (string)($suggestion['targetFieldUid'] ?? ''), $actor, $element, true)) throw new RuntimeException('You cannot edit this output field.');
             }
         }
         if (!$element instanceof Entry && !$element instanceof Asset) {
@@ -551,7 +590,7 @@ class WorkflowRuntimeService extends Component
             $element->setAttributes([$handle => $value], false);
             $changedAttribute = $handle;
         } else {
-            $field = AutofillPlugin::getInstance()->getEntryTypeFieldResolverService()->resolveForAutofillField($definition, $uid);
+            $field = AutofillPlugin::getInstance()->getEntryTypeFieldResolverService()->resolveForWorkflow($definition, $uid);
             if ($field === null) {
                 throw new RuntimeException('The configured output field is no longer available.');
             }

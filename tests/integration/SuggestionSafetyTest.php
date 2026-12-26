@@ -17,7 +17,7 @@ final class SuggestionSafetyTest extends Unit
         $definition->rows = [['targetFieldUid' => '__native__:postDate', 'prompt' => 'Suggest a post date.']];
         $result = AutofillPlugin::getInstance()->getAiService()->responseNormalizer->normalizeForElement(
             '{"suggestions":[{"fieldName":"Post Date","value":"2026-11-06T06:00:00"}]}',
-            $definition,
+            AutofillPlugin::getInstance()->getWorkflowService()->resolveForField($definition),
             $project['entry'],
         );
         $localDate = new \DateTimeImmutable('2026-11-06T06:00:00', new \DateTimeZone(\Craft::$app->getTimeZone()));
@@ -37,7 +37,7 @@ final class SuggestionSafetyTest extends Unit
                 try {
                     $suggestion = ['targetFieldUid' => $project['targetUid']] + $payload;
                     if ($path === 'legacy') $plugin->getEntrySuggestionApplyService()->applySuggestion((int)$project['autofill']->id, (int)$entry->id, $project['siteId'], $suggestion);
-                    else $plugin->getWorkflowRuntimeService()->apply($project['autofill'], $entry, $suggestion);
+                    else $plugin->getWorkflowRuntimeService()->apply($plugin->getWorkflowService()->resolveForField($project['autofill']), $entry, $suggestion);
                     self::fail('Invalid value accepted on ' . $path);
                 } catch (\RuntimeException $e) { self::assertNotSame('', $e->getMessage()); }
                 self::assertSame('Keep this content', TestProject::reloadEntry($project['entry'])->getFieldValue('safeSummary'));
@@ -52,7 +52,7 @@ final class SuggestionSafetyTest extends Unit
         self::assertTrue(\Craft::$app->getElements()->saveElement($project['entry']));
         foreach ([[], '[]', '{}'] as $value) {
             try {
-                AutofillPlugin::getInstance()->getWorkflowRuntimeService()->apply($project['autofill'], TestProject::reloadEntry($project['entry']), ['targetFieldUid' => $project['targetUid'], 'value' => $value]);
+                AutofillPlugin::getInstance()->getWorkflowRuntimeService()->apply(AutofillPlugin::getInstance()->getWorkflowService()->resolveForField($project['autofill']), TestProject::reloadEntry($project['entry']), ['targetFieldUid' => $project['targetUid'], 'value' => $value]);
                 self::fail('Empty JSON erased stored data.');
             } catch (\RuntimeException $exception) { self::assertStringContainsString('cannot erase', $exception->getMessage()); }
             $stored = TestProject::reloadEntry($project['entry'])->getFieldValue('safeJson');
@@ -68,7 +68,7 @@ final class SuggestionSafetyTest extends Unit
         $result = $plugin->getAiService()->responseNormalizer->normalizeForElement(json_encode([
             ['fieldName' => 'Summary', 'value' => ['bad' => 'shape']],
             ['fieldName' => 'Title', 'value' => 'Valid title'],
-        ], JSON_THROW_ON_ERROR), $project['autofill'], $project['entry']);
+        ], JSON_THROW_ON_ERROR), $plugin->getWorkflowService()->resolveForField($project['autofill']), $project['entry']);
         self::assertTrue($result->success);
         self::assertNotEmpty($result->suggestions[0]['validationErrors']);
         self::assertSame(['bad' => 'shape'], $result->suggestions[0]['rawValue']);
@@ -78,7 +78,7 @@ final class SuggestionSafetyTest extends Unit
         $result = $plugin->getAiService()->responseNormalizer->normalizeForElement(json_encode([
             ['fieldName' => 'Summary', 'value' => ['bad' => 'shape']],
             ['fieldName' => 'Summary', 'value' => 'Valid corrected value'],
-        ], JSON_THROW_ON_ERROR), $project['autofill'], $project['entry']);
+        ], JSON_THROW_ON_ERROR), $plugin->getWorkflowService()->resolveForField($project['autofill']), $project['entry']);
         self::assertSame([], $result->suggestions[1]['validationErrors']);
         $plugin->getEntrySuggestionApplyService()->applySuggestion((int)$project['autofill']->id, (int)$project['entry']->id, $project['siteId'], $result->suggestions[1]);
         self::assertSame('Valid corrected value', TestProject::reloadEntry($project['entry'])->getFieldValue('mixedSummary'));

@@ -6,13 +6,13 @@ namespace jtdev\craftautofill\services\ai;
 
 use craft\base\ElementInterface;
 use jtdev\craftautofill\AutofillPlugin;
-use jtdev\craftautofill\fields\AutofillField;
+use jtdev\craftautofill\models\Workflow;
 use RuntimeException;
 
 /** Revalidates the submitted value rather than trusting client validation flags. */
 final class SuggestionValueGuard
 {
-    public static function checked(AutofillField $definition, ElementInterface $element, string $uid, array $suggestion): mixed
+    public static function checked(Workflow $definition, ElementInterface $element, string $uid, array $suggestion): mixed
     {
         if (!array_key_exists('value', $suggestion)) {
             throw new RuntimeException('Suggestion is missing a value.');

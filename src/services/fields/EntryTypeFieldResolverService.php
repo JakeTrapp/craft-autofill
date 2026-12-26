@@ -7,14 +7,14 @@ namespace jtdev\craftautofill\services\fields;
 use Craft;
 use craft\base\Component;
 use craft\base\FieldInterface;
-use jtdev\craftautofill\fields\AutofillField;
+use jtdev\craftautofill\models\Workflow;
 
 class EntryTypeFieldResolverService extends Component
 {
-    public function resolveForAutofillField(AutofillField $autofillField, string $fieldUid): ?FieldInterface
+    public function resolveForWorkflow(Workflow $workflow, string $fieldUid): ?FieldInterface
     {
-        if ($autofillField->volumeUid !== '') {
-            $volume = Craft::$app->getVolumes()->getVolumeByUid($autofillField->volumeUid);
+        if ($workflow->volumeUid !== '') {
+            $volume = Craft::$app->getVolumes()->getVolumeByUid($workflow->volumeUid);
             foreach ($volume?->getFieldLayout()->getCustomFields() ?? [] as $field) {
                 if ($field->uid === $fieldUid || ($field->layoutElement->uid ?? null) === $fieldUid) {
                     return $field;
@@ -22,7 +22,7 @@ class EntryTypeFieldResolverService extends Component
             }
             return null;
         }
-        return $this->resolveByEntryTypeUid($autofillField->entryTypeUid, $fieldUid);
+        return $this->resolveByEntryTypeUid($workflow->entryTypeUid, $fieldUid);
     }
 
     public function resolveByEntryTypeUid(string $entryTypeUid, string $fieldUid): ?FieldInterface

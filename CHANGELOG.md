@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- Saved workflows now run directly instead of being converted to an Autofill field first. Prompts, permissions and results are unchanged. Custom PHP that calls the workflow runtime, prompt, normalizer or asset input services must pass a `Workflow` instead of an `AutofillField`. `WorkflowService::asField()` was removed, `WorkflowRuntimeService::resolve()` returns `[$workflow, $element]`, `definitionForActor()` moved to `WorkflowRuntimeService`, and `EntryTypeFieldResolverService::resolveForAutofillField()` is now `resolveForWorkflow()`. Use `WorkflowService::resolveForField()` to get a field’s workflow.
+
 ### Fixed
 
 - Help tips in the plugin and field settings now close with Esc, are announced as buttons, and have a larger click target.

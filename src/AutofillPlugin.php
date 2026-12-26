@@ -364,7 +364,7 @@ class AutofillPlugin extends Plugin
                         $nextRun = $service->nextForReview($run, $actor);
                         $nextReviewUrl = $nextRun ? $service->reviewUrl($nextRun, $actor) : null;
                         $sidebarHtml .= Craft::$app->getView()->renderTemplate('autofill/fields/autofill/input', [
-                            'field' => $plugin->getWorkflowService()->asField($snapshot), 'element' => $element,
+                            'field' => $plugin->getWorkflowService()->launcherField($snapshot), 'element' => $element,
                             'sidebar' => true, 'workflowDescription' => $snapshot->description,
                             'testMode' => false, 'selectedRunId' => (int)$run->id,
                             'autoOpenReview' => true, 'inboxReview' => $hasSection,
@@ -396,7 +396,7 @@ class AutofillPlugin extends Plugin
                         continue;
                     }
                     $rendered[$workflow->id] = true;
-                    $field = $plugin->getWorkflowService()->asField($workflow);
+                    $field = $plugin->getWorkflowService()->launcherField($workflow);
                     $sidebarHtml .= Craft::$app->getView()->renderTemplate('autofill/fields/autofill/input', [
                         'field' => $field, 'element' => $element, 'sidebar' => true,
                         'workflowDescription' => $workflow->description, 'testMode' => $plugin->getSettings()->testMode,
@@ -411,7 +411,7 @@ class AutofillPlugin extends Plugin
                         $snapshot->showUserPromptInput = false;
                         $rendered[$run->workflowId] = true;
                         $sidebarHtml .= Craft::$app->getView()->renderTemplate('autofill/fields/autofill/input', [
-                            'field' => $plugin->getWorkflowService()->asField($snapshot), 'element' => $element,
+                            'field' => $plugin->getWorkflowService()->launcherField($snapshot), 'element' => $element,
                             'sidebar' => true, 'workflowDescription' => $snapshot->description,
                             'testMode' => false, 'selectedRunId' => (int)$run->id,
                         ]);

@@ -367,13 +367,12 @@ final class WorkflowRunRecoveryTest extends Unit
             'rows' => [['targetFieldUid' => $source['targetUid'], 'prompt' => 'Choose a related entry.', 'requiresApproval' => true, 'includeCurrentFieldValue' => false]],
         ]);
         self::assertTrue($plugin->getWorkflowService()->saveWorkflow($workflow));
-        $definition = $plugin->getWorkflowService()->asField($workflow);
         $before = Craft::$app->getUser()->getIdentity();
-        $prompt = $plugin->getWorkflowRuntimeService()->preview($definition, $source['entry'], '', $editor);
+        $prompt = $plugin->getWorkflowRuntimeService()->preview($workflow, $source['entry'], '', $editor);
         self::assertStringNotContainsString('SECRET_RELATION_TITLE', $prompt);
         self::assertSame($before, Craft::$app->getUser()->getIdentity());
         try {
-            $plugin->getWorkflowRuntimeService()->apply($definition, $source['entry'], ['targetFieldUid' => $source['targetUid'], 'value' => ['selectedTitles' => ['SECRET_RELATION_TITLE']]], $editor);
+            $plugin->getWorkflowRuntimeService()->apply($workflow, $source['entry'], ['targetFieldUid' => $source['targetUid'], 'value' => ['selectedTitles' => ['SECRET_RELATION_TITLE']]], $editor);
             self::fail('Restricted related content was assigned.');
         } catch (\RuntimeException) {
             self::assertSame([], TestProject::reloadEntry($source['entry'])->getFieldValue('allowedRelationField')->ids());

@@ -12,7 +12,7 @@ use craft\fields\Assets;
 use craft\helpers\FileHelper;
 use craft\helpers\Image;
 use craft\imagetransforms\ImageTransformer;
-use jtdev\craftautofill\fields\AutofillField;
+use jtdev\craftautofill\models\Workflow;
 use RuntimeException;
 use Throwable;
 
@@ -27,7 +27,7 @@ class AssetInputService
     /**
      * @return array{files: array<int, array{assetId:int,filename:string,mimeType:?string,data:string}>, metadata: array<string, mixed>}
      */
-    public function collect(AutofillField $definition, ElementInterface $element, bool $includeContents = true, ?User $user = null): array
+    public function collect(Workflow $definition, ElementInterface $element, bool $includeContents = true, ?User $user = null): array
     {
         $user ??= Craft::$app->getUser()->getIdentity();
         $files = [];

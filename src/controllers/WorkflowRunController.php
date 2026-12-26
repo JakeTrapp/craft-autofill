@@ -50,7 +50,7 @@ class WorkflowRunController extends Controller
                 return $this->asJson(['success' => true, 'run' => $run ? $service->editorPayload($run, $actor) : null]);
             }
             if ($operation === 'start') {
-                [$workflow, , $element] = $plugin->getWorkflowRuntimeService()->resolve(
+                [$workflow, $element] = $plugin->getWorkflowRuntimeService()->resolve(
                     (string)($body['workflowHandle'] ?? ''), (int)($body['elementId'] ?? 0),
                     isset($body['siteId']) ? (int)$body['siteId'] : null,
                 );
@@ -113,7 +113,7 @@ class WorkflowRunController extends Controller
         try {
             $body = Craft::$app->getRequest()->getBodyParams();
             $runtime = AutofillPlugin::getInstance()->getWorkflowRuntimeService();
-            [, $definition, $element] = $runtime->resolve(
+            [$definition, $element] = $runtime->resolve(
                 (string)($body['workflowHandle'] ?? ''),
                 (int)($body['elementId'] ?? $body['entryId'] ?? 0),
                 isset($body['siteId']) ? (int)$body['siteId'] : null,

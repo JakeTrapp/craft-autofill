@@ -415,7 +415,7 @@ class AgentApi extends Component
     {
         $this->viewableWorkflow($actor, $handle);
         $runtime = AutofillPlugin::getInstance()->getWorkflowRuntimeService();
-        [, $definition, $element] = $runtime->resolve($handle, $elementId, $siteId);
+        [$definition, $element] = $runtime->resolve($handle, $elementId, $siteId);
         return ['prompt' => $runtime->preview($definition, $element, $instructions, $actor)];
     }
 

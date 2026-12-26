@@ -152,7 +152,7 @@ final class RelationFieldEdgeCaseTest extends Unit
         $normalizer = AutofillPlugin::getInstance()->getAiService()->responseNormalizer;
         $normalize = static fn(array $titles, bool $fromModel) => $normalizer->normalizeForElement(
             json_encode(['suggestions' => [['fieldName' => $project['targetUid'], 'value' => ['selectedTitles' => $titles]]]], JSON_THROW_ON_ERROR),
-            $project['autofill'],
+            AutofillPlugin::getInstance()->getWorkflowService()->resolveForField($project['autofill']),
             $saved,
             $fromModel,
         );

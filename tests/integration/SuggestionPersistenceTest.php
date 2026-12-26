@@ -153,7 +153,7 @@ final class SuggestionPersistenceTest extends Unit
 
         $definition = clone $project['autofill'];
         $definition->rows = [['targetFieldUid' => '__native__:title', 'prompt' => 'Write a title.', 'enabled' => true]];
-        AutofillPlugin::getInstance()->getWorkflowRuntimeService()->apply($definition, $project['entry'], [
+        AutofillPlugin::getInstance()->getWorkflowRuntimeService()->apply(AutofillPlugin::getInstance()->getWorkflowService()->resolveForField($definition), $project['entry'], [
             'targetFieldUid' => '__native__:title', 'value' => 'Saved native title',
         ]);
 

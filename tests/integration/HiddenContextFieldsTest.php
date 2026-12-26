@@ -211,7 +211,7 @@ final class HiddenContextFieldsTest extends Unit
             ];
             self::assertTrue($plugin->getWorkflowService()->saveWorkflow($workflow));
             $editor = $this->editor($entry);
-            $definition = $plugin->getWorkflowRunService()->definitionForActor($workflow, $entry, $editor);
+            $definition = $plugin->getWorkflowRuntimeService()->definitionForActor($workflow, $entry, $editor);
             self::assertSame([], $definition->contextRows);
             self::assertSame([$uids['output']], array_column($definition->rows, 'targetFieldUid'));
 
@@ -231,7 +231,7 @@ final class HiddenContextFieldsTest extends Unit
             $workflow->rows[] = ['targetFieldUid' => $uids['sidebar3'], 'requiresApproval' => true, 'includeCurrentFieldValue' => false, 'prompt' => 'Write a sidebar.'];
             $workflow->contextRows = [['fieldUid' => $uids['sidebar2'], 'enabled' => true]];
             self::assertTrue($plugin->getWorkflowService()->saveWorkflow($workflow), implode(' ', $workflow->getFirstErrors()));
-            $service = $plugin->getWorkflowRunService();
+            $service = $plugin->getWorkflowRuntimeService();
             $definition = $service->definitionForActor($workflow, $entry, $admin);
             self::assertSame([$uids['output']], array_column($definition->rows, 'targetFieldUid'));
             // Sidebar 3 is readable as context but still not writable as an output.

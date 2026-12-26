@@ -11,6 +11,7 @@ use craft\elements\Asset;
 use craft\elements\Entry;
 use jtdev\craftautofill\AutofillPlugin;
 use jtdev\craftautofill\fields\AutofillField;
+use jtdev\craftautofill\models\Workflow;
 use jtdev\craftautofill\services\assets\AssetInputService;
 use jtdev\craftautofill\services\fields\FieldValuePresence;
 use jtdev\craftautofill\services\fields\adapters\AbstractRelatedElementsFieldAdapter;
@@ -18,34 +19,27 @@ use RuntimeException;
 
 class AutofillFieldConfigBuilder extends Component
 {
-    /**
-     * @return array<string, mixed>
-     */
-    public ?AutofillField $definitionOverride = null;
-    public ?ElementInterface $elementOverride = null;
-
-    public function buildForElement(AutofillField $definition, ElementInterface $element): array
-    {
-        $builder = clone $this;
-        $builder->definitionOverride = $definition;
-        $builder->elementOverride = $element;
-        return $builder->buildFromFieldId(0, (int)$element->id, $element->siteId);
-    }
-
+    /** Prompt and normalization data for a field ID, used by the field-based entry points. */
     public function buildFromFieldId(int $fieldId, ?int $entryId = null, ?int $siteId = null): array
     {
-        $field = $this->definitionOverride ?? Craft::$app->getFields()->getFieldById($fieldId);
+        return $this->buildForElement($this->definitionForFieldId($fieldId), $this->resolveEntry($entryId, $siteId));
+    }
+
+    public function definitionForFieldId(int $fieldId): Workflow
+    {
+        $field = Craft::$app->getFields()->getFieldById($fieldId);
         if (!$field instanceof AutofillField) {
             throw new RuntimeException(sprintf('Autofill field %d could not be found.', $fieldId));
         }
+        return AutofillPlugin::getInstance()->getWorkflowService()->resolveForField($field)
+            ?? throw new RuntimeException('Autofill workflow is unavailable.');
+    }
 
-        if ($this->definitionOverride === null && $field->workflowHandle !== '') {
-            $workflow = AutofillPlugin::getInstance()->getWorkflowService()->resolveForField($field);
-            if ($workflow === null) {
-                throw new RuntimeException('Autofill workflow is unavailable.');
-            }
-            $field = AutofillPlugin::getInstance()->getWorkflowService()->asField($workflow);
-        }
+    /**
+     * @return array<string, mixed>
+     */
+    public function buildForElement(Workflow $definition, ?ElementInterface $entry): array
+    {
         $fieldContractsByUid = [];
         $fieldNameByUid = [];
         $fieldHandleByUid = [];
@@ -65,10 +59,9 @@ class AutofillFieldConfigBuilder extends Component
             $contextValueByUid[$uid] = '';
         }
 
-        $entry = $this->elementOverride ?? $this->resolveEntry($entryId, $siteId);
         $adapterService = AutofillPlugin::getInstance()->getFieldAdapterService();
         $rowPromptConfigByUid = [];
-        foreach ($field->rows as $row) {
+        foreach ($definition->rows as $row) {
             if (!is_array($row)) {
                 continue;
             }
@@ -81,17 +74,17 @@ class AutofillFieldConfigBuilder extends Component
             $rowPromptConfigByUid[$targetUid] = $row;
         }
 
-        $contextUids = array_fill_keys(array_column(array_filter($field->contextRows, static fn(array $row): bool => $row['enabled'] ?? true), 'fieldUid'), true);
+        $contextUids = array_fill_keys(array_column(array_filter($definition->contextRows, static fn(array $row): bool => $row['enabled'] ?? true), 'fieldUid'), true);
         if ($entry instanceof Entry) {
             foreach (array_keys($rowPromptConfigByUid) as $targetUid) {
                 $rowPromptConfigByUid[$targetUid]['entryId'] = (int)$entry->id;
             }
         }
 
-        if ($field->entryTypeUid !== '' || $field->volumeUid !== '') {
-            $scope = $field->volumeUid !== ''
-                ? Craft::$app->getVolumes()->getVolumeByUid($field->volumeUid)
-                : Craft::$app->getEntries()->getEntryTypeByUid($field->entryTypeUid);
+        if ($definition->entryTypeUid !== '' || $definition->volumeUid !== '') {
+            $scope = $definition->volumeUid !== ''
+                ? Craft::$app->getVolumes()->getVolumeByUid($definition->volumeUid)
+                : Craft::$app->getEntries()->getEntryTypeByUid($definition->entryTypeUid);
 
             foreach ($scope?->getFieldLayout()->getCustomFields() ?? [] as $layoutField) {
                 $uid = trim((string)($layoutField->layoutElement->uid ?? ''));
@@ -151,12 +144,12 @@ class AutofillFieldConfigBuilder extends Component
                 $hasCurrentValueByUid['__native__:' . $handle] = !FieldValuePresence::isEmpty($entry->{$handle}, $entry);
             }
         }
-        $assetMetadataByUid = $entry === null ? [] : (new AssetInputService())->collect($field, $entry, false)['metadata'];
+        $assetMetadataByUid = $entry === null ? [] : (new AssetInputService())->collect($definition, $entry, false)['metadata'];
 
         return [
-            'globalPrompt' => $field->globalPrompt,
-            'rows' => $field->rows,
-            'contextRows' => $field->contextRows,
+            'globalPrompt' => $definition->globalPrompt,
+            'rows' => $definition->rows,
+            'contextRows' => $definition->contextRows,
             'fieldNameByUid' => $fieldNameByUid,
             'fieldHandleByUid' => $fieldHandleByUid,
             'fieldContractsByUid' => $fieldContractsByUid,

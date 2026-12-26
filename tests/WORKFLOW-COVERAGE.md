@@ -26,6 +26,8 @@ These checks use deterministic providers and the marked disposable database. No 
 | Context field hidden by a content condition | Still sent with its saved value, even if stale; for admins and editors | `HiddenContextFieldsTest` |
 | Context field the actor can't access (user or tab user condition, unviewable asset) | Left out; the run still queues and generates, even with no context left | `HiddenContextFieldsTest`, Craft recovery test |
 | Output field hidden by a content condition | Skipped as before; a workflow with no remaining outputs doesn't run | `HiddenContextFieldsTest` |
+| Same recipe saved as a workflow and still embedded in an unmigrated field | Same prompt, outputs, applied values and permission results for admins and editors | `SavedWorkflowParityTest` |
+| Run and job queued by 2.6.0 | The stored snapshot and serialized job still finish | `SavedWorkflowParityTest` |
 | Draft run | Saves the draft without changing canonical content | Craft recovery test |
 | Dismiss queued run | No generation; edit lock releases | Craft recovery test |
 | Regenerate | Preserve old history and create a new attributable run | Craft recovery test |

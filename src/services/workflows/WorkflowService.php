@@ -209,35 +209,26 @@ class WorkflowService extends Component
         return (bool)$record->delete();
     }
 
+    /**
+     * The definition a field runs: its linked workflow, or its own embedded configuration until the data
+     * migration links it. This is the only place field configuration becomes a workflow.
+     *
+     * @return Workflow|null Null when the linked workflow doesn't exist.
+     */
     public function resolveForField(AutofillField $field): ?Workflow
     {
         $handle = trim($field->workflowHandle);
-        if ($handle !== '') {
-            return $this->getByHandle($handle);
-        }
-
-        // Legacy embedded configuration remains usable until the data migration links it.
-        if ($field->entryTypeUid === '' && $field->rows === [] && $field->contextRows === []) {
-            return null;
-        }
-
-        return $this->legacyWorkflowFromField($field);
+        return $handle !== '' ? $this->getByHandle($handle) : $this->legacyWorkflowFromField($field);
     }
 
-    public function asField(Workflow $workflow): AutofillField
+    /** The run button for a workflow. It holds only what the button shows; runs use the workflow itself. */
+    public function launcherField(Workflow $workflow): AutofillField
     {
         $field = new AutofillField();
         $field->name = $workflow->name;
         $field->workflowHandle = $workflow->handle;
-        $field->scope = $workflow->scope;
-        $field->entryTypeUid = $workflow->entryTypeUid;
-        $field->volumeUid = $workflow->volumeUid;
-        $field->modelConfigUid = $workflow->modelConfigUid;
-        $field->globalPrompt = $workflow->globalPrompt;
         $field->actionButtonLabel = $workflow->actionButtonLabel;
         $field->showUserPromptInput = $workflow->showUserPromptInput;
-        $field->rows = $workflow->rows;
-        $field->contextRows = $workflow->contextRows;
         return $field;
     }
 

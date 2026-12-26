@@ -265,39 +265,18 @@ class BulkAutofillService extends Component
             if (!$field instanceof AutofillField) {
                 throw new RuntimeException(sprintf('Autofill field %d could not be found.', $fieldId));
             }
-
-            if ($field->workflowHandle !== '') {
-                $workflow = AutofillPlugin::getInstance()->getWorkflowService()->resolveForField($field);
-                if ($workflow === null) {
-                    throw new RuntimeException('This Autofill workflow is unavailable.');
-                }
-                $resolved = AutofillPlugin::getInstance()->getWorkflowService()->asField($workflow);
-                $resolved->id = $field->id;
-                $resolved->uid = $field->uid;
-                $resolved->handle = $field->handle;
-                return $resolved;
+        } else {
+            $field = Craft::$app->getFields()->getFieldByHandle($fieldSlug);
+            if (!$field instanceof AutofillField) {
+                throw new RuntimeException(sprintf(
+                    'Autofill field with slug/handle "%s" could not be found.',
+                    $fieldSlug
+                ));
             }
-            return $field;
         }
 
-        $field = Craft::$app->getFields()->getFieldByHandle($fieldSlug);
-        if (!$field instanceof AutofillField) {
-            throw new RuntimeException(sprintf(
-                'Autofill field with slug/handle "%s" could not be found.',
-                $fieldSlug
-            ));
-        }
-
-        if ($field->workflowHandle !== '') {
-            $workflow = AutofillPlugin::getInstance()->getWorkflowService()->resolveForField($field);
-            if ($workflow === null) {
-                throw new RuntimeException('This Autofill workflow is unavailable.');
-            }
-            $resolved = AutofillPlugin::getInstance()->getWorkflowService()->asField($workflow);
-            $resolved->id = $field->id;
-            $resolved->uid = $field->uid;
-            $resolved->handle = $field->handle;
-            return $resolved;
+        if (AutofillPlugin::getInstance()->getWorkflowService()->resolveForField($field) === null) {
+            throw new RuntimeException('This Autofill workflow is unavailable.');
         }
         return $field;
     }
@@ -317,11 +296,11 @@ class BulkAutofillService extends Component
         try {
             $entry = Craft::$app->getElements()->getElementById($entryId, Entry::class, $siteId);
             if (!$entry instanceof Entry) throw new RuntimeException('The entry is unavailable.');
-            $definition = $this->resolveAutofillField($fieldId, null);
+            $field = $this->resolveAutofillField($fieldId, null);
             $user = $initiatingUserId ? Craft::$app->getUsers()->getUserById($initiatingUserId) : null;
-            $this->authorizeEntryRun($definition, $entry, $user);
+            $this->authorizeEntryRun($field, $entry, $user);
             if (!$user || $user->getStatus() !== User::STATUS_ACTIVE) throw new RuntimeException('Specify an active initiating user for Autofill.');
-            $workflow = $plugin->getWorkflowService()->getByHandle($definition->workflowHandle);
+            $workflow = $plugin->getWorkflowService()->getByHandle($field->workflowHandle);
             if (!$workflow) throw new RuntimeException('Migrate this Autofill field to a saved workflow before running it.');
             $service = $plugin->getWorkflowRunService();
             $run = $service->start($workflow, $entry, $user, $userPrompt, \craft\helpers\StringHelper::UUID());
@@ -356,13 +335,11 @@ class BulkAutofillService extends Component
     }
 
     /** Authorize content scope, edit access, and selected asset context before any provider request. */
-    private function authorizeEntryRun(AutofillField $definition, Entry $entry, ?User $user): void
+    private function authorizeEntryRun(AutofillField $field, Entry $entry, ?User $user): void
     {
-        if ($definition->workflowHandle !== '') {
-            $workflow = AutofillPlugin::getInstance()->getWorkflowService()->getByHandle($definition->workflowHandle);
-            if ($workflow === null) {
-                throw new RuntimeException('This Autofill workflow is unavailable.');
-            }
+        $workflow = AutofillPlugin::getInstance()->getWorkflowService()->resolveForField($field)
+            ?? throw new RuntimeException('This Autofill workflow is unavailable.');
+        if ($field->workflowHandle !== '') {
             AutofillPlugin::getInstance()->getWorkflowRuntimeService()->assertScope($workflow, $entry);
             if ($user !== null) {
                 AutofillPlugin::getInstance()->getWorkflowAccess()->assertCanRun($workflow, $entry, $user);
@@ -370,7 +347,7 @@ class BulkAutofillService extends Component
                 $access = AutofillPlugin::getInstance()->getWorkflowAccess();
                 if (!$access->can($user, 'bulk') || !$access->canView($workflow, $user)) throw new RuntimeException('You do not have permission to run bulk Autofill.');
             }
-        } elseif ($definition->entryTypeUid !== (string)$entry->getType()->uid) {
+        } elseif ($workflow->entryTypeUid !== (string)$entry->getType()->uid) {
             throw new RuntimeException('This workflow does not support this entry type.');
         }
 
@@ -378,7 +355,7 @@ class BulkAutofillService extends Component
             throw new RuntimeException('You do not have permission to change this content.');
         }
 
-        (new \jtdev\craftautofill\services\assets\AssetInputService())->collect($definition, $entry, false, $user);
+        (new \jtdev\craftautofill\services\assets\AssetInputService())->collect($workflow, $entry, false, $user);
 
         if ($user === null) {
             return;
@@ -389,7 +366,7 @@ class BulkAutofillService extends Component
             $uid = (string)($layoutField->layoutElement->uid ?? $layoutField->uid ?? '');
             $layoutFields[$uid] = $layoutField;
         }
-        foreach ($definition->rows as $row) {
+        foreach ($workflow->rows as $row) {
             if (!is_array($row) || !($row['enabled'] ?? true)) {
                 continue;
             }

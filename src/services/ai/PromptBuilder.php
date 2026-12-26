@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace jtdev\craftautofill\services\ai;
 
 use craft\base\Component;
+use craft\base\ElementInterface;
 use craft\helpers\Json;
+use jtdev\craftautofill\models\Workflow;
 use jtdev\craftautofill\models\ai\AiGenerationRequest;
 use jtdev\craftautofill\models\ai\AiModelConfig;
 
@@ -20,13 +22,9 @@ class PromptBuilder extends Component
         $this->fieldConfigBuilder ??= new AutofillFieldConfigBuilder();
     }
 
-    public function buildForElementPrompt(string $userPrompt, \jtdev\craftautofill\fields\AutofillField $definition, \craft\base\ElementInterface $element): string
+    public function buildForElementPrompt(string $userPrompt, Workflow $definition, ElementInterface $element): string
     {
-        $builder = clone $this;
-        $builder->fieldConfigBuilder = clone $this->fieldConfigBuilder;
-        $builder->fieldConfigBuilder->definitionOverride = $definition;
-        $builder->fieldConfigBuilder->elementOverride = $element;
-        return $builder->buildAutofillPromptPreview($userPrompt, 0, (int)$element->id, $element->siteId);
+        return $this->renderPrompt($userPrompt, $this->fieldConfigBuilder->buildForElement($definition, $element));
     }
 
     public function buildAutofillPromptPreview(
@@ -36,7 +34,12 @@ class PromptBuilder extends Component
         ?int $siteId = null,
     ): string
     {
-        $config = $this->fieldConfigBuilder->buildFromFieldId($fieldId, $entryId, $siteId);
+        return $this->renderPrompt($userPrompt, $this->fieldConfigBuilder->buildFromFieldId($fieldId, $entryId, $siteId));
+    }
+
+    /** @param array<string, mixed> $config */
+    private function renderPrompt(string $userPrompt, array $config): string
+    {
         $activeRows = [];
 
         foreach (($config['rows'] ?? []) as $row) {

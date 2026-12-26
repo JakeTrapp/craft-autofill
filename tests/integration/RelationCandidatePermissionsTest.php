@@ -484,13 +484,12 @@ final class RelationCandidatePermissionsTest extends Unit
             ]],
         ]);
         self::assertTrue($plugin->getWorkflowService()->saveWorkflow($workflow), implode(' ', $workflow->getErrorSummary(true)));
-        $definition = $plugin->getWorkflowService()->asField($workflow);
         $before = Craft::$app->getUser()->getIdentity();
-        $prompt = $plugin->getWorkflowRuntimeService()->preview($definition, $entry, '', $editor);
+        $prompt = $plugin->getWorkflowRuntimeService()->preview($workflow, $entry, '', $editor);
         foreach ($titles as $title) {
             self::assertStringContainsString($title, $prompt);
         }
-        $plugin->getWorkflowRuntimeService()->apply($definition, $entry, ['targetFieldUid' => $project['targetUid'], 'value' => ['selectedTitles' => $titles]], $editor);
+        $plugin->getWorkflowRuntimeService()->apply($workflow, $entry, ['targetFieldUid' => $project['targetUid'], 'value' => ['selectedTitles' => $titles]], $editor);
         self::assertSame($before, Craft::$app->getUser()->getIdentity());
         $saved = TestProject::reloadEntry($project['entry'])->getFieldValue((string)$field->handle)->ids();
         self::assertEqualsCanonicalizing($ids, array_map('intval', $saved));

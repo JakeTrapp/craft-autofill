@@ -9,6 +9,7 @@ use craft\web\Controller;
 use jtdev\craftautofill\AutofillPlugin;
 use jtdev\craftautofill\helpers\ErrorMessage;
 use jtdev\craftautofill\fields\AutofillField;
+use jtdev\craftautofill\models\Workflow;
 use RuntimeException;
 use Throwable;
 use yii\web\Response;
@@ -37,13 +38,12 @@ class PromptPreviewController extends Controller
                 ]);
             }
 
-            AutofillPlugin::getInstance()->getWorkflowRuntimeService()->authorizeField($fieldId, $entryId, $siteId);
-
             $plugin = AutofillPlugin::getInstance();
-            $element = $entryId ? Craft::$app->getElements()->getElementById($entryId, \craft\elements\Entry::class, $siteId) : null;
-            $prompt = $element
-                ? $plugin->getWorkflowRuntimeService()->preview($this->resolveAutofillField($fieldId), $element, (string)($body['userPrompt'] ?? ''))
-                : $plugin->getAiService()->buildAutofillPromptPreview((string)($body['userPrompt'] ?? ''), $fieldId, $entryId, $siteId);
+            $userPrompt = (string)($body['userPrompt'] ?? '');
+            $authorized = $plugin->getWorkflowRuntimeService()->authorizeField($fieldId, $entryId, $siteId);
+            $prompt = $authorized !== null
+                ? $plugin->getWorkflowRuntimeService()->preview($authorized[0], $authorized[1], $userPrompt)
+                : $plugin->getAiService()->buildAutofillPromptPreview($userPrompt, $fieldId, $entryId, $siteId);
 
             return $this->asJson([
                 'success' => true,
@@ -68,9 +68,7 @@ class PromptPreviewController extends Controller
         try {
             $body = Craft::$app->getRequest()->getBodyParams();
             $plugin = AutofillPlugin::getInstance();
-            $field = $this->resolveAutofillField((int)($body['fieldId'] ?? 0));
-            $workflow = $plugin->getWorkflowService()->getByHandle($field->workflowHandle);
-            if (!$workflow) throw new RuntimeException('Select a saved workflow before starting Autofill.');
+            $workflow = $this->savedWorkflow((int)($body['fieldId'] ?? 0));
             $element = Craft::$app->getElements()->getElementById((int)($body['entryId'] ?? 0), \craft\elements\Entry::class, isset($body['siteId']) ? (int)$body['siteId'] : null);
             if (!$element) throw new RuntimeException('Save the content before starting Autofill.');
             $run = $plugin->getWorkflowRunService()->start($workflow, $element, Craft::$app->getUser()->getIdentity(), (string)($body['userPrompt'] ?? ''), editorRun: true);
@@ -80,25 +78,16 @@ class PromptPreviewController extends Controller
         }
     }
 
-    private function resolveAutofillField(int $fieldId): AutofillField
+    private function savedWorkflow(int $fieldId): Workflow
     {
         $field = Craft::$app->getFields()->getFieldById($fieldId);
         if (!$field instanceof AutofillField) {
             throw new RuntimeException(sprintf('Autofill field %d could not be found.', $fieldId));
         }
-
-        if ($field->workflowHandle !== '') {
-            $workflow = AutofillPlugin::getInstance()->getWorkflowService()->resolveForField($field);
-            if ($workflow === null) {
-                throw new RuntimeException('This Autofill workflow is unavailable.');
-            }
-            $resolved = AutofillPlugin::getInstance()->getWorkflowService()->asField($workflow);
-            $resolved->id = $field->id;
-            $resolved->uid = $field->uid;
-            $resolved->handle = $field->handle;
-            return $resolved;
+        if ($field->workflowHandle === '') {
+            throw new RuntimeException('Select a saved workflow before starting Autofill.');
         }
-        return $field;
+        return AutofillPlugin::getInstance()->getWorkflowService()->getByHandle($field->workflowHandle)
+            ?? throw new RuntimeException('This Autofill workflow is unavailable.');
     }
-
 }

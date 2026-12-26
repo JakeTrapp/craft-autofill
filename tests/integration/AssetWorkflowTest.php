@@ -9,7 +9,6 @@ use Craft;
 use craft\elements\Asset;
 use craft\fields\Assets;
 use jtdev\craftautofill\AutofillPlugin;
-use jtdev\craftautofill\fields\AutofillField;
 use jtdev\craftautofill\models\Workflow;
 use jtdev\craftautofill\services\assets\AssetInputService;
 use RuntimeException;
@@ -37,16 +36,15 @@ final class AssetWorkflowTest extends Unit
             ]);
             $service = AutofillPlugin::getInstance()->getWorkflowService();
             self::assertTrue($service->saveWorkflow($workflow), implode(' ', $workflow->getFirstErrors()));
-            $definition = $service->asField($workflow);
             $runtime = AutofillPlugin::getInstance()->getWorkflowRuntimeService();
             $runtime->assertScope($workflow, $asset);
 
-            $runtime->apply($definition, $asset, ['targetFieldUid' => '__native__:alt', 'value' => 'A red bicycle leaning against a brick wall.']);
+            $runtime->apply($workflow, $asset, ['targetFieldUid' => '__native__:alt', 'value' => 'A red bicycle leaning against a brick wall.']);
             $reloaded = Asset::find()->id($asset->id)->one();
             self::assertInstanceOf(Asset::class, $reloaded);
             self::assertSame('A red bicycle leaning against a brick wall.', $reloaded->alt);
 
-            $runtime->apply($definition, $reloaded, ['targetFieldUid' => $captionUid, 'value' => 'A bicycle beside a brick wall.']);
+            $runtime->apply($workflow, $reloaded, ['targetFieldUid' => $captionUid, 'value' => 'A bicycle beside a brick wall.']);
             $reloaded = Asset::find()->id($asset->id)->one();
             self::assertInstanceOf(Asset::class, $reloaded);
             self::assertSame('A bicycle beside a brick wall.', $reloaded->getFieldValue($captionField->handle));
@@ -74,7 +72,7 @@ final class AssetWorkflowTest extends Unit
             $entry = TestProject::reloadEntry($project['entry']);
 
             AssetTestProject::loginAsAdmin();
-            $definition = new AutofillField();
+            $definition = new Workflow();
             $definition->rows = [[
                 'targetFieldUid' => $project['targetUid'],
                 'prompt' => 'Choose source files.',

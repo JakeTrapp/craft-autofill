@@ -31,7 +31,7 @@ final class PartialGenerationSafetyTest extends Unit
         try {
             $definition = $this->addNativeTitleOutput($project['autofill']);
             $suggestions = AutofillPlugin::getInstance()->getWorkflowRuntimeService()->generate(
-                $definition,
+                AutofillPlugin::getInstance()->getWorkflowService()->resolveForField($definition),
                 $project['entry'],
                 'Generate the requested values.',
             );
@@ -66,7 +66,7 @@ final class PartialGenerationSafetyTest extends Unit
         $provider->response = '{broken JSON';
         try {
             try {
-                AutofillPlugin::getInstance()->getWorkflowRuntimeService()->generate($this->addNativeTitleOutput($project['autofill']), $project['entry'], 'Generate');
+                AutofillPlugin::getInstance()->getWorkflowRuntimeService()->generate(AutofillPlugin::getInstance()->getWorkflowService()->resolveForField($this->addNativeTitleOutput($project['autofill'])), $project['entry'], 'Generate');
                 self::fail('Malformed JSON was accepted.');
             } catch (\RuntimeException $exception) { self::assertStringContainsString('JSON', $exception->getMessage()); }
             $log = $this->latestLogForEntry((int)$project['entry']->id);

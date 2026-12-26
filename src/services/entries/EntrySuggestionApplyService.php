@@ -45,22 +45,17 @@ class EntrySuggestionApplyService extends Component
         $runtime = $plugin->getWorkflowRuntimeService();
         $runtime->assertCanSave($entry);
 
+        $definition = $plugin->getWorkflowService()->resolveForField($autofillField)
+            ?? throw new RuntimeException('This Autofill workflow is unavailable.');
         if ($autofillField->workflowHandle !== '') {
-            $workflow = $plugin->getWorkflowService()->resolveForField($autofillField);
-            if ($workflow === null) {
-                throw new RuntimeException('This Autofill workflow is unavailable.');
-            }
-            $runtime->assertScope($workflow, $entry);
-            $definition = $plugin->getWorkflowService()->asField($workflow);
+            $runtime->assertScope($definition, $entry);
         } else {
-            // Unmigrated inline configuration: the field itself is the definition.
             if ($autofillField->entryTypeUid !== (string)$entry->getType()->uid) {
                 throw new RuntimeException('This workflow does not support this entry type.');
             }
             if ($entry->getIsRevision()) {
                 throw new RuntimeException('Revisions cannot be changed by Autofill.');
             }
-            $definition = $autofillField;
         }
 
         $applied = $runtime->apply($definition, $entry, $suggestion);

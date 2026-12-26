@@ -62,7 +62,7 @@ class WorkflowRunService extends Component
             foreach ($query->all() as $existing) {
                 if ($this->canView($existing, $actor)) return $existing;
             }
-            $definition = $this->definitionForActor($workflow, $element, $actor);
+            $definition = $plugin->getWorkflowRuntimeService()->definitionForActor($workflow, $element, $actor);
             $run = new WorkflowRunRecord();
             $run->setAttributes([
                 'workflowId' => $workflow->id, 'automationId' => $automationId, 'initiatorId' => $actor->id, 'visibility' => $workflow->visibility,
@@ -378,11 +378,11 @@ class WorkflowRunService extends Component
                 if (!$current || $current->archived) throw new RuntimeException('This workflow is no longer available for generation.');
                 $element = $this->element($run);
                 $plugin->getWorkflowAccess()->assertCanRun($current, $element, $actor);
-                $definition = $this->definitionForActor($workflow, $element, $actor);
                 $runtime = $plugin->getWorkflowRuntimeService();
+                $definition = $runtime->definitionForActor($workflow, $element, $actor);
                 // Persist generated results before any content changes, so retries never repeat model requests unnecessarily.
                 $suggestions = $run->suggestionsJson ? Json::decode($run->suggestionsJson) : $runtime->generate(
-                    $plugin->getWorkflowService()->asField($definition), $element, (string)$run->userPrompt, $actor,
+                    $definition, $element, (string)$run->userPrompt, $actor,
                     beforeRepair: function(array $original) use ($run): void {
                         // An interrupted repair can resume with the original suggestions.
                         $run->suggestionsJson = Json::encode($original);
@@ -409,7 +409,7 @@ class WorkflowRunService extends Component
                     if (!$plugin->getWorkflowAccess()->canUseField($workflow, $uid, $actor, $element, true)) continue;
                     $transaction = Craft::$app->getDb()->beginTransaction();
                     try {
-                        $runtime->apply($plugin->getWorkflowService()->asField($workflow), $element, $suggestion, $actor);
+                        $runtime->apply($workflow, $element, $suggestion, $actor);
                         $suggestion['state'] = 'applied';
                         $suggestion['applicationMode'] = 'automatic';
                         $suggestion['decidedBy'] = (int)$actor->id;
@@ -504,14 +504,13 @@ class WorkflowRunService extends Component
         $element = $this->element($run);
         $plugin = AutofillPlugin::getInstance();
         $access = $plugin->getWorkflowAccess();
-        $definition = $plugin->getWorkflowService()->asField($workflow);
-        $rows = array_column($definition->rows, null, 'targetFieldUid');
+        $rows = array_column($workflow->rows, null, 'targetFieldUid');
         $suggestions = [];
         foreach ($run->suggestionsJson ? Json::decode($run->suggestionsJson) : [] as $index => $suggestion) {
             $uid = (string)($suggestion['targetFieldUid'] ?? '');
             if (!$access->canUseField($workflow, $uid, $actor, $element)) continue;
             if (($suggestion['state'] ?? '') === 'pending' && ($suggestion['reviewEditor']['type'] ?? '') === 'seomaticBasic') {
-                $field = $plugin->getEntryTypeFieldResolverService()->resolveForAutofillField($definition, $uid);
+                $field = $plugin->getEntryTypeFieldResolverService()->resolveForWorkflow($workflow, $uid);
                 $adapter = $field === null ? null : $plugin->getFieldAdapterService()->getAdapterForField($field);
                 if ($adapter instanceof SeomaticFieldAdapter) {
                     $sections = $adapter->buildPromptContract($field, $rows[$uid] ?? [])['sections'];
@@ -594,9 +593,7 @@ class WorkflowRunService extends Component
                 }
                 // Target identity and policy come from saved generation, never from browser-supplied data.
                 if (array_key_exists('value', $correction)) $suggestion['value'] = $correction['value'];
-                AutofillPlugin::getInstance()->getWorkflowRuntimeService()->apply(
-                    AutofillPlugin::getInstance()->getWorkflowService()->asField($workflow), $element, $suggestion, $actor,
-                );
+                AutofillPlugin::getInstance()->getWorkflowRuntimeService()->apply($workflow, $element, $suggestion, $actor);
                 $suggestion['appliedFingerprint'] = $this->baseline($workflow, $this->element($run))['outputs'][(string)$suggestion['targetFieldUid']] ?? null;
             }
             $suggestion['state'] = $accept ? 'applied' : 'rejected';
@@ -638,61 +635,6 @@ class WorkflowRunService extends Component
             $run->elementType === 'asset' ? Asset::class : Entry::class, (int)$run->siteId);
         if (!$element || $element->getIsRevision()) throw new RuntimeException('The original content is no longer available.');
         return $element;
-    }
-
-    /**
-     * The part of a workflow this actor may run on this content. Context fields are optional: one the actor
-     * can't read (user or tab user condition, linked item or asset they can't view) is left out and the run
-     * goes ahead without it. Content conditions don't hide context; see WorkflowAccess::canUseField().
-     * Output fields keep Craft's full visibility and edit checks.
-     */
-    public function definitionForActor(Workflow $workflow, ElementInterface $element, User $actor): Workflow
-    {
-        $definition = clone $workflow;
-        $plugin = AutofillPlugin::getInstance();
-        $access = $plugin->getWorkflowAccess();
-        $assets = new \jtdev\craftautofill\services\assets\AssetInputService();
-        $definition->rows = array_values(array_filter($definition->rows, static fn(array $row): bool =>
-            ($row['enabled'] ?? true) && $access->canUseField($workflow, (string)($row['targetFieldUid'] ?? ''), $actor, $element, true)));
-        if ($definition->rows === []) throw new RuntimeException('No output fields are available to you.');
-        $layoutFields = [];
-        foreach ($element->getFieldLayout()?->getCustomFields() ?? [] as $field) $layoutFields[(string)($field->layoutElement->uid ?? $field->uid)] = $field;
-        $definition->contextRows = array_values(array_filter($definition->contextRows, function(array $row) use ($workflow, $definition, $element, $actor, $access, $assets, $layoutFields, $plugin): bool {
-            if (!($row['enabled'] ?? true)) return false;
-            $uid = (string)($row['fieldUid'] ?? '');
-            if (!$access->canUseField($workflow, $uid, $actor, $element, context: true)) return false;
-            if (isset($layoutFields[$uid]) && !$this->canViewLinkedValue($element, $layoutFields[$uid], $actor)) return false;
-            // Asset context is checked on its own, so one unavailable asset field only drops that field.
-            $probe = clone $definition;
-            $probe->rows = [];
-            $probe->contextRows = [$row];
-            try {
-                $assets->collect($plugin->getWorkflowService()->asField($probe), $element, false, $actor);
-            } catch (RuntimeException) {
-                return false;
-            }
-            return true;
-        }));
-        foreach ($definition->rows as $row) {
-            if (!(($row['includeCurrentFieldValue'] ?? true) || ($row['related']['forceUseCurrentValues'] ?? false))) continue;
-            $field = $layoutFields[(string)$row['targetFieldUid']] ?? null;
-            if ($field !== null && !$this->canViewLinkedValue($element, $field, $actor)) throw new RuntimeException('A linked context item is unavailable to you.');
-        }
-        $assets->collect($plugin->getWorkflowService()->asField($definition), $element, false, $actor);
-        return $definition;
-    }
-
-    /**
-     * Relations already on the entry are visible to the editor in the field itself, so they are usable
-     * context without Elements::canView() on each target. Asset file contents are checked by
-     * AssetInputService::collect(). Link targets keep the check (see RelatedElementAccess).
-     */
-    private function canViewLinkedValue(ElementInterface $element, \craft\base\FieldInterface $field, User $actor): bool
-    {
-        $value = $element->getFieldValue((string)$field->handle);
-        if (!$value instanceof \craft\fields\data\LinkData) return true;
-        $related = $value->getElement();
-        return !$related || Craft::$app->getElements()->canView($related, $actor);
     }
 
     private function hasPending(array $suggestions): bool
