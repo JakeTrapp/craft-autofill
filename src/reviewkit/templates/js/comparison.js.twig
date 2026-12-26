@@ -437,8 +437,12 @@
         if (!(container instanceof HTMLElement)) return;
         const full = el('div');
         runtime.renderComparison(full, comparison);
-        const cell = full.querySelector(`.rk-compare__column--${side} .rk-compare__cell`);
-        container.innerHTML = '';
-        container.append(...(cell ? cell.childNodes : full.childNodes));
+        // Only a value's own columns: nested entries have columns inside them too, and keep their whole breakdown.
+        const showSide = (target, drawn) => {
+            const cell = drawn.querySelector(`:scope > .rk-compare__columns > .rk-compare__column--${side} > .rk-compare__cell`);
+            target.replaceChildren(...(cell || drawn).childNodes);
+        };
+        full.querySelectorAll(':scope > .rk-compare__group > .rk-compare__group-item > :last-child').forEach((part) => showSide(part, part));
+        showSide(container, full);
     };
 })();

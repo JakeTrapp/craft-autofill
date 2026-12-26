@@ -228,6 +228,17 @@
         };
         document.addEventListener('focusin', trackFocus);
 
+        // Pressing a button takes focus from the text before the click lands. Anything that can move the button waits
+        // for the press to end, or the click would miss it.
+        let pressed = false;
+        const trackPress = (event) => { pressed = event.type === 'pointerdown'; };
+        const PRESS_EVENTS = ['pointerdown', 'pointerup', 'pointercancel'];
+        PRESS_EVENTS.forEach((type) => document.addEventListener(type, trackPress, true));
+        const afterPress = (action) => {
+            if (pressed) window.setTimeout(afterPress, 50, action);
+            else action();
+        };
+
         const canHoldFocus = (node) => node instanceof HTMLElement && Boolean(modalState.modal?.contains(node))
             && node.getClientRects().length > 0 && !node.matches(':disabled') && !node.closest('[inert]');
         // A review starts at the field's name: the start of what there is to read. While it loads, or while inspecting
@@ -755,6 +766,10 @@
         const redrawMarks = () => {
             window.clearTimeout(redrawTimer);
             redrawTimer = null;
+            if (pressed) {
+                redrawTimer = window.setTimeout(redrawMarks, 50);
+                return;
+            }
             const current = shown;
             const reader = markedReader();
             if (!current || !markable || !(reader instanceof HTMLElement) || composing) return;
@@ -1022,7 +1037,10 @@
             if (!markable) return;
             const next = event.relatedTarget;
             if (next instanceof Node && (modalState.editor.contains(next) || next === modalState.edit)) return;
-            stopEditing();
+            const current = shown;
+            afterPress(() => {
+                if (shown === current && !modalState.editor.contains(document.activeElement)) stopEditing();
+            });
         });
 
         const setSideBySide = (on) => {
@@ -1195,6 +1213,7 @@
             clear();
             document.removeEventListener('click', handleDocumentClick);
             document.removeEventListener('focusin', trackFocus);
+            PRESS_EVENTS.forEach((type) => document.removeEventListener(type, trackPress, true));
             window.removeEventListener('resize', fitPanel);
             panelObserver?.disconnect();
             window.removeEventListener('resize', queueSpotlightRefresh);
