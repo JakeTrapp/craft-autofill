@@ -9,6 +9,7 @@
 
 ### Fixed
 
+- On narrow screens, the field being reviewed no longer sits under Craft’s Save bar.
 - Workflows migrated from old Autofill fields that still store a field’s own UID now run, review and save on that field. If the field is in the layout more than once, the reference is ambiguous and is refused: select the field again in the workflow.
 - Help tips in the plugin and field settings now close with Esc, are announced as buttons, and have a larger click target.
 - Run buttons in the entry sidebar keep keyboard focus while a run is in progress, and screen readers hear each run state once.

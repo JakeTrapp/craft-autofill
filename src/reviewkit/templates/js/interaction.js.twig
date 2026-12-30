@@ -5,6 +5,8 @@
     const runtime = window.AutofillReviewKit;
     const HIGHLIGHT_CLASS = 'rk-focus-highlight';
     const TOP_VIEWPORT_OFFSET = 96;
+    // Room for the spotlight's edge between a pinned header and the field.
+    const PINNED_HEADER_GAP = 16;
     let highlightedAnchor = null;
     let highlightedAnchorWasInert = false;
 
@@ -95,6 +97,14 @@
         const absoluteTop = anchor.getBoundingClientRect().top + window.scrollY;
         const targetY = Math.max(0, absoluteTop - TOP_VIEWPORT_OFFSET);
         window.scrollTo({ top: targetY, left: 0, behavior: 'auto' });
+
+        // In a narrow window Craft's pinned header wraps onto several rows and is taller than the usual offset. Craft pins
+        // it on the scroll event, which comes later, so ask for it now to measure the header as it will be.
+        window.Craft?.cp?.updateFixedHeader?.();
+        const header = document.getElementById('header');
+        if (!header || !['fixed', 'sticky'].includes(window.getComputedStyle(header).position)) return;
+        const covered = header.getBoundingClientRect().bottom + PINNED_HEADER_GAP - anchor.getBoundingClientRect().top;
+        if (covered > 0) window.scrollBy({ top: -covered, left: 0, behavior: 'auto' });
     };
 
     const activateTabForInput = (input) => {
