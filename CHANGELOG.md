@@ -1,22 +1,26 @@
 # Release Notes for Autofill
 
-## Unreleased
+## 2.6.1 - 2026-12-29
 
 ### Changed
 
-- Saved workflows now run directly instead of being converted to an Autofill field first. Prompts, permissions and results are unchanged. Custom PHP that calls the workflow runtime, prompt, normalizer or asset input services must pass a `Workflow` instead of an `AutofillField`. `WorkflowService::asField()` was removed, `WorkflowRuntimeService::resolve()` returns `[$workflow, $element]`, `definitionForActor()` moved to `WorkflowRuntimeService`, and `EntryTypeFieldResolverService::resolveForAutofillField()` is now `resolveForWorkflow()`. Use `WorkflowService::resolveForField()` to get a field’s workflow.
-- Field adapters now own how their field type is checked, reviewed, compared and saved. Custom adapters can extend `AbstractFieldAdapter` to change those steps. Adapters that only implement `FieldAdapterInterface` keep working without changes.
+- Custom PHP that calls Autofill’s internal workflow services must now pass a `Workflow` instead of an `AutofillField`.
+
+### Improved
+
+- Suggestions can be reviewed entirely from the keyboard.
+- Improved contrast, focus outlines and screen reader labels.
+- Help tips close with Esc and are easier to click.
+- The review dialog fits small screens and high zoom.
 
 ### Fixed
 
-- On narrow screens, the field being reviewed no longer sits under Craft’s Save bar.
-- Workflows migrated from old Autofill fields that still store a field’s own UID now run, review and save on that field. If the field is in the layout more than once, the reference is ambiguous and is refused: select the field again in the workflow.
-- Help tips in the plugin and field settings now close with Esc, are announced as buttons, and have a larger click target.
-- Run buttons in the entry sidebar keep keyboard focus while a run is in progress, and screen readers hear each run state once.
-- Help tips in the workflow editor stay open until both the pointer and keyboard focus have left them.
-- Removing a field in the workflow editor, or choosing a workflow in Bulk Autofill, no longer loses keyboard focus.
-- Improved text contrast, focus outlines and field labels in the control panel to meet WCAG 2.2 AA.
-- Outputs that are turned off are now marked “Disabled” in the workflow editor.
+- Edits to a suggestion are kept when you move between suggestions or a save fails.
+- Accept all saves your edited text.
+- Accept works on the first click after an edit.
+- Side by side shows all current SEO values.
+- The field being reviewed no longer sits under Craft’s Save bar on narrow screens.
+- Workflows migrated from old Autofill fields run again.
 
 ## 2.6.0 - 2026-12-20
 
